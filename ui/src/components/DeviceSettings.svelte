@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { fundo } from '../lib/fundo.svelte';
   import type { RoomStore } from '../lib/room.svelte';
   import type { DeviceKind } from '../lib/types';
-  import Icon from './Icon.svelte';
   import { thresholdDbfs } from '../lib/micProcessing';
   import MedidorMicrofone from './MedidorMicrofone.svelte';
   import Slider from './Slider.svelte';
@@ -104,23 +102,6 @@
   </div>
   {/if}
   <div class="grupo">
-    <span class="rotulo">Fundo</span>
-    <div class="fundo-linha">
-      <button type="button" class="botao" onclick={() => fundo.embaralhar()} disabled={!fundo.ligado}>
-        <Icon name="shuffle" size={18} />
-        Trocar fundo
-      </button>
-      <label class="opcao">
-        <input
-          type="checkbox"
-          checked={fundo.ligado}
-          onchange={(e) => fundo.alternar(e.currentTarget.checked)}
-        />
-        Fundo ASCII
-      </label>
-    </div>
-  </div>
-  <div class="grupo">
     <span class="rotulo">Versão {versao}</span>
     {#if !web}
       <div class="fundo-linha">
@@ -154,6 +135,7 @@
 
   .fundo-linha {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 1rem;
   }

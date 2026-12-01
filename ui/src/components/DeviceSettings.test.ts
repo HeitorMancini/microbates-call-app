@@ -23,6 +23,12 @@ afterEach(() => {
 });
 
 describe('DeviceSettings: supressão de ruído e sensibilidade', () => {
+  it('não duplica a seção de fundo agora pertencente a Aparência', () => {
+    const { store } = makeStore();
+    render(DeviceSettings, { store, onDone: () => {} });
+    expect(screen.queryByRole('button', { name: 'Trocar fundo' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Fundo ASCII/ })).toBeNull();
+  });
   it('mostra a chave de supressão ligada e a desliga', async () => {
     const { backend, store } = makeStore();
     render(DeviceSettings, { store, onDone: () => {} });

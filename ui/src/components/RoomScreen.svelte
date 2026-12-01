@@ -5,6 +5,7 @@
   import type { RodaStore } from '../lib/rodas.svelte';
   import type { RoomStore } from '../lib/room.svelte';
   import { arrastavel } from '../lib/janela';
+  import { preferenciasInterface, type PreferenciasInterface } from '../lib/preferencias-interface.svelte';
   import type { Call, ConnectionStatus } from '../lib/types';
   import ChatPanel from './ChatPanel.svelte';
   import ControlBar from './ControlBar.svelte';
@@ -21,8 +22,9 @@
     auth,
     rodas,
     chat,
+    preferencias = preferenciasInterface,
     onrodas,
-  }: { store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore; onrodas?: () => void } = $props();
+  }: { store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore; onrodas?: () => void; preferencias?: PreferenciasInterface } = $props();
 
   const STATUS_LABEL: Record<ConnectionStatus, string> = {
     connected: 'Conectado',
@@ -191,6 +193,8 @@
 
 <DialogoConfiguracoes
   {store}
+  {auth}
+  {preferencias}
   bind:open={devicesOpen}
   roda={roda ?? null}
   erro={rodas.error}

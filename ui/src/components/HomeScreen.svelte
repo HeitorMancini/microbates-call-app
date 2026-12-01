@@ -60,7 +60,7 @@
 
 <div class="home" style:--espaco-controles={store.backend.kind === 'web' ? '0px' : '100px'}>
   <header class="barra" use:arrastavel={{ maximizarComDuploClique: preferencias.modo === 'expandida' }}>
-    <span class="marca" aria-label="μChat"><LogoMicro tamanho={36} /></span>
+    <span class="marca" role="img" aria-label="μChat"><LogoMicro tamanho={36} /></span>
     <div class="barra-acoes">
       <IndicadorAtualizacao {store} />
       <button type="button" class="icone" aria-label="Trocar fundo" title="Trocar fundo" disabled={!fundo.ligado} onclick={() => fundo.embaralhar()}>
@@ -158,7 +158,7 @@
 </div>
 
 <CriarRoda {rodas} bind:open={criando} />
-<DialogoConfiguracoes {store} bind:open={configuracoes} />
+<DialogoConfiguracoes {store} {auth} {preferencias} bind:open={configuracoes} />
 <Dialog id="usar-convite" title="Usar convite" bind:open={usandoConvite}>
   <EntrarConvite {rodas} />
 </Dialog>

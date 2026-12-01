@@ -183,14 +183,16 @@
   <p class="modo-teste">Modo de demonstração: participantes e imagens simulados.</p>
 {/if}
 
-<FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
+<div class="camada-fundo" style:opacity={auth.status === 'signedIn' && !naSala && !conviteCodigo ? 0.42 : 1}>
+  <FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
+</div>
 {#if store.backend.kind !== 'web' && (naSala || auth.status !== 'signedIn' || conviteCodigo)}
   <ControlesJanela maximizar={naSala || (auth.status === 'signedIn' && preferencias.modo === 'expandida')} />
 {/if}
 
 {#if naSala}
   <div class="tela sala" class:fechando={faseSala === 'fechando'}>
-    <RoomScreen {store} {auth} {rodas} {chat} onrodas={() => (naHome = true)} />
+    <RoomScreen {store} {auth} {rodas} {chat} {preferencias} onrodas={() => (naHome = true)} />
   </div>
 {:else if auth.status === 'checking'}
   <div class="tela">
@@ -230,6 +232,8 @@
 {/if}
 
 <style>
+  .camada-fundo { position: fixed; inset: 0; pointer-events: none; }
+
   .tela {
     position: relative;
     z-index: 1;

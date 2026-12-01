@@ -86,7 +86,7 @@
   .cor:hover:not(:disabled) .amostra { transform: scale(1.12); }
   .cor[aria-pressed='true'] .amostra { outline: 2px solid var(--color-giz); outline-offset: 3px; }
   .personalizada { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; }
-  input { width: 44px; height: 36px; padding: 3px; border: 1px solid var(--color-trilho); border-radius: 8px; background: var(--color-placa); }
+  input { width: 44px; height: 44px; padding: 3px; border: 1px solid var(--color-trilho); border-radius: 8px; background: var(--color-placa); }
   output { color: var(--color-nevoa); font-variant-numeric: tabular-nums; }
   .erro { margin: 8px 0 0; color: var(--color-corte); font-size: 13px; }
 </style>

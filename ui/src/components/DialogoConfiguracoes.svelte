@@ -2,12 +2,17 @@
   // Configurações de áudio/dispositivos: compartilhado entre a call e a home. Dentro de uma
   // roda também oferece convidar, sair (membros) ou excluir (dono).
   import type { RoomStore } from '../lib/room.svelte';
+  import type { AuthStore } from '../lib/auth.svelte';
+  import { preferenciasInterface, type PreferenciasInterface } from '../lib/preferencias-interface.svelte';
   import type { Roda } from '../lib/types';
   import Dialog from './Dialog.svelte';
   import DeviceSettings from './DeviceSettings.svelte';
+  import AparenciaConfiguracoes from './AparenciaConfiguracoes.svelte';
 
   let {
     store,
+    auth,
+    preferencias = preferenciasInterface,
     open = $bindable(false),
     roda = null,
     erro = null,
@@ -16,6 +21,8 @@
     onexcluir,
   }: {
     store: RoomStore;
+    auth: AuthStore;
+    preferencias?: PreferenciasInterface;
     open?: boolean;
     roda?: Roda | null;
     erro?: string | null;
@@ -62,6 +69,7 @@
       {/if}
     </section>
   {/if}
+  <AparenciaConfiguracoes {auth} {preferencias} />
   <DeviceSettings {store} onDone={() => (open = false)} />
 </Dialog>
 
