@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "μChat",
-        "width": 360,
-        "height": 540,
+        "width": 400,
+        "height": 700,
         "resizable": false,
         "center": true,
         "decorations": false,

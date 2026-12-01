@@ -36,6 +36,193 @@ test('tela de entrada por conta é acessível e valida o formulário', async ({ 
   await expectNoA11yViolations(page);
 });
 
+test('login e cadastro cabem na janela sem rolagem, inclusive com erros', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  await page.goto('/?mock=1');
+
+  const conferir = async () => {
+    const medidas = await page.locator('form.card').evaluate((form) => {
+      const limite = form.getBoundingClientRect();
+      const elementos = Array.from(form.querySelectorAll('input, button, .erro, .falha'));
+      return {
+        overflow: getComputedStyle(form).overflowY,
+        cabe: form.scrollHeight <= form.clientHeight,
+        controlesDentro: elementos.every((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top >= limite.top && r.bottom <= limite.bottom && r.left >= limite.left && r.right <= limite.right;
+        }),
+      };
+    });
+    expect(medidas).toEqual({ overflow: 'hidden', cabe: true, controlesDentro: true });
+  };
+
+  await conferir();
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await conferir();
+  await page.getByRole('button', { name: 'criar uma conta' }).click();
+  await conferir();
+  await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+  await expect(page.getByLabel('Nome de usuário')).toHaveAttribute('aria-invalid', 'true');
+  await conferir();
+});
+
+test('troca entre login e cadastro anima o logo e o campo de usuário nos dois sentidos', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?mock=1');
+  await page.evaluate(() => document.fonts.ready);
+  const logo = page.locator('#titulo-app canvas');
+  const alturaLogo = () => logo.evaluate((el) => el.getBoundingClientRect().height);
+  const inicial = await alturaLogo();
+  await page.getByLabel('E-mail', { exact: true }).fill('amigo@exemplo.com');
+  await page.getByLabel('Senha', { exact: true }).fill('minhasenha123');
+
+  const meioDaAnimacao = (nome: string) =>
+    page.getByRole('button', { name: nome, exact: true }).evaluate(async (botao) => {
+      (botao as HTMLButtonElement).click();
+      await new Promise(requestAnimationFrame);
+      for (const animacao of botao.closest('form')!.getAnimations({ subtree: true })) {
+        if (animacao.effect?.getComputedTiming().iterations === Infinity) continue;
+        animacao.pause();
+        animacao.currentTime = 180;
+      }
+    });
+  const terminarAnimacoes = () => page.locator('form.card').evaluate((form) => {
+    for (const animacao of form.getAnimations({ subtree: true })) {
+      if (animacao.effect?.getComputedTiming().iterations !== Infinity) animacao.finish();
+    }
+  });
+
+  await meioDaAnimacao('criar uma conta');
+  expect(await alturaLogo()).toBeGreaterThan(inicial * 0.8 + 1);
+  expect(await alturaLogo()).toBeLessThan(inicial - 1);
+  const campo = page.getByLabel('Nome de usuário');
+  const alturaIntermediaria = await campo.evaluate((el) => el.parentElement!.getBoundingClientRect().height);
+  expect(alturaIntermediaria).toBeGreaterThan(0);
+  expect(alturaIntermediaria).toBeLessThan(56);
+  await terminarAnimacoes();
+  await expect.poll(alturaLogo).toBeCloseTo(inicial * 0.8, 0);
+
+  await campo.fill('amigo');
+  await meioDaAnimacao('já tenho uma conta');
+  expect(await alturaLogo()).toBeGreaterThan(inicial * 0.8 + 1);
+  expect(await alturaLogo()).toBeLessThan(inicial - 1);
+  await terminarAnimacoes();
+  await expect(campo).toHaveCount(0);
+  await expect.poll(alturaLogo).toBeCloseTo(inicial, 0);
+  await expect(page.getByLabel('E-mail', { exact: true })).toHaveValue('amigo@exemplo.com');
+  await expect(page.getByLabel('Senha', { exact: true })).toHaveValue('minhasenha123');
+});
+
+test('troca de formulário respeita movimento reduzido e alternâncias rápidas', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?mock=1');
+  await page.evaluate(() => document.fonts.ready);
+  const alturaLogo = () => page.locator('#titulo-app canvas').evaluate((el) => el.getBoundingClientRect().height);
+  const inicial = await alturaLogo();
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('button', { name: 'criar uma conta' }).click();
+    await expect.poll(alturaLogo).toBeCloseTo(inicial * 0.8, 0);
+    await expect(page.getByLabel('Nome de usuário')).toBeVisible();
+    await page.getByRole('button', { name: 'já tenho uma conta' }).click();
+    await expect(page.getByLabel('Nome de usuário')).toHaveCount(0);
+    await expect.poll(alturaLogo).toBeCloseTo(inicial, 0);
+  }
+});
+
+test('cadastro troca as boas-vindas pelo pontilhado e gera o avatar pelo nome', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?mock=1');
+  await expect(page.locator('.boas-vindas')).toBeVisible();
+  await expect(page.locator('.roda .membro')).toHaveCount(5);
+
+  await page.getByRole('button', { name: 'criar uma conta' }).click();
+  await expect(page.locator('.boas-vindas')).toHaveCount(0);
+  await expect(page.locator('.roda')).toHaveCount(0);
+  await expect(page.locator('.previa-perfil .vazio')).toBeVisible();
+
+  await page.getByLabel('Nome de usuário').fill('amigo');
+  await expect(page.locator('.blob-entrada')).toBeVisible();
+  await expect(page.locator('.previa-perfil .vazio')).toHaveCount(0);
+  await page.getByLabel('Nome de usuário').clear();
+  await expect(page.locator('.previa-perfil .vazio')).toBeVisible();
+  await expect(page.locator('.blob-entrada')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'já tenho uma conta' }).click();
+  await expect(page.locator('.boas-vindas')).toBeVisible();
+  await expect(page.locator('.roda .membro')).toHaveCount(5);
+  await expect(page.locator('.previa-perfil')).toHaveCount(0);
+});
+
+test('entrar usa destaque branco e o mesmo hover pixelado do cadastro', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  await page.goto('/?mock=1');
+  const entrar = page.getByRole('button', { name: 'Entrar', exact: true });
+  await expect(entrar.locator('.fundo')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(entrar.locator('.rotulo')).toHaveCSS('color', 'rgb(11, 11, 12)');
+  await entrar.hover();
+  await expect(entrar).toHaveClass(/hover/);
+  await expect(entrar.locator('.fundo')).toHaveCSS('background-color', 'rgb(17, 17, 20)');
+  await expect(entrar.locator('.rotulo')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(entrar.locator('canvas[data-voice-beam-surface]')).toBeVisible();
+
+  await page.getByRole('button', { name: 'criar uma conta' }).click();
+  await page.getByLabel('Nome de usuário').fill('amigo');
+  const criar = page.getByRole('button', { name: 'Criar conta', exact: true });
+  await expect(criar).toHaveClass(/ativo/);
+  await expect(criar.locator('.fundo')).not.toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await page.getByRole('button', { name: 'já tenho uma conta' }).click();
+  await expect(entrar.locator('.fundo')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
+test('prévia alterna os blobs sem desfazer a fileira', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 540 });
+  await page.addInitScript(() => { Math.random = () => 0.99; });
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  await page.goto('/?mock=1');
+  await page.evaluate(() => document.fonts.ready);
+  await page.clock.runFor(32);
+  await page.locator('#titulo-app').evaluate((titulo) => {
+    titulo.getAnimations({ subtree: true }).forEach((animacao) => animacao.finish());
+  });
+
+  const blobs = page.locator('.roda .membro');
+  const posicoes = () =>
+    blobs.evaluateAll((elementos) =>
+      elementos.map((el) => {
+        const { x, y } = el.getBoundingClientRect();
+        return { x, y };
+      }),
+    );
+
+  await expect(blobs).toHaveCount(5);
+  const inicial = await posicoes();
+  expect(new Set(inicial.map(({ y }) => y)).size).toBe(1);
+  expect(inicial[4].x).toBeGreaterThan(inicial[0].x);
+
+  await blobs.locator('.roda-blob').evaluateAll((elementos) =>
+    elementos.forEach((el, i) => el.setAttribute('data-inicial', String(i))),
+  );
+  await page.clock.runFor(4000);
+  await expect(blobs.locator('[data-inicial]')).toHaveCount(5);
+  await page.clock.runFor(500);
+  await expect(blobs).toHaveCount(5);
+  await expect(blobs.locator('[data-inicial="4"]')).toHaveCount(0);
+  await expect(blobs.locator('[data-inicial="0"]')).toHaveCount(1);
+  expect(await posicoes()).toEqual(inicial);
+
+  await page.evaluate(() => { Math.random = () => 0; });
+  await page.clock.runFor(4300);
+  await expect(blobs.locator('[data-inicial="0"]')).toHaveCount(0);
+  await expect(blobs.locator('[data-inicial="1"]')).toHaveCount(1);
+  await page.clock.runFor(800);
+  await expect(blobs.locator('[data-inicial="1"]')).toHaveCount(0);
+  expect(await posicoes()).toEqual(inicial);
+});
+
 test('login com uma conta existente leva à home dividida', async ({ page }) => {
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();

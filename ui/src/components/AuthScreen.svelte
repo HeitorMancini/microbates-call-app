@@ -4,6 +4,9 @@
   // sala (LogoMicro, blob de prévia, BotaoEntrar, fundo embaralhável).
   import { blobatar } from 'blobatar';
   import { Blobatar } from '@blobatar/svelte';
+  import { cubicOut } from 'svelte/easing';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fade, slide } from 'svelte/transition';
   import type { AuthStore } from '../lib/auth.svelte';
   import { corDoBlob, destaqueDe, type Destaque } from '../lib/cor';
   import { fundo } from '../lib/fundo.svelte';
@@ -13,8 +16,14 @@
   import BotaoEntrar from './BotaoEntrar.svelte';
   import Icon from './Icon.svelte';
   import LogoMicro from './LogoMicro.svelte';
+  import RodaPrevia from './RodaPrevia.svelte';
 
   const ESPERA_MS = 500;
+  const DESTAQUE_LOGIN: Destaque = {
+    cor: '#ffffff',
+    texto: '#0b0b0c',
+    oklch: { L: 1, C: 0, H: 0 },
+  };
 
   type Modo = 'login' | 'register';
 
@@ -30,6 +39,7 @@
   let campoUsername: HTMLInputElement | undefined = $state();
   let campoEmail: HTMLInputElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let alturaLogo = $state(112);
 
   function gerar(nome: string): { svg: string; name: string; destaque: Destaque } | null {
     const limpo = nome.trim();
@@ -94,110 +104,136 @@
   </button>
 
   <form class="card" novalidate onsubmit={submit} aria-labelledby="titulo-app">
-    <h1 id="titulo-app" class="titulo">
+    <h1 id="titulo-app" class="titulo" class:cadastro={modo === 'register'} style:--altura-logo={`${alturaLogo}px`}>
       <span class="sr-only">μChat</span>
-      <LogoMicro tamanho={110} />
+      <span class="marca" bind:clientHeight={alturaLogo}>
+        <LogoMicro tamanho={130} />
+      </span>
     </h1>
 
-    {#if modo === 'register'}
-      <div class="palco">
-        <div class="avatar" class:esperando aria-hidden="true">
-          {#if blob}
-            {#key blob.svg}
-              <Blobatar class="blob-entrada" name={blob.name} animate="always" />
-            {/key}
-          {:else}
-            <span class="vazio"></span>
-          {/if}
+    <div class="apresentacao">
+      {#if modo === 'login'}
+        <div class="recepcao" transition:fade={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
+          <p class="boas-vindas">Boas-vindas!<br />Seus amigos te esperam!</p>
+          <div class="palco">
+            <RodaPrevia />
+          </div>
         </div>
-      </div>
-    {/if}
+      {:else}
+        <div class="previa-perfil" aria-hidden="true" transition:fade={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
+          <div class="avatar" class:esperando>
+            {#if blob}
+              {#key blob.name}
+                {#if prefersReducedMotion.current}
+                  <Blobatar class="blob-entrada" name={blob.name} />
+                {:else}
+                  <Blobatar class="blob-entrada" name={blob.name} animate="always" />
+                {/if}
+              {/key}
+            {:else}
+              <span class="vazio"></span>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </div>
 
     <div class="campos">
       {#if modo === 'register'}
-        <label class="sr-only" for="campo-username">Nome de usuário</label>
+        <div
+          class="nome-usuario"
+          inert={modo !== 'register'}
+          transition:slide={{ duration: prefersReducedMotion.current ? 0 : 420, easing: cubicOut }}
+        >
+          <label class="sr-only" for="campo-username">Nome de usuário</label>
+          <input
+            bind:this={campoUsername}
+            id="campo-username"
+            class="campo-entrada"
+            name="username"
+            type="text"
+            placeholder="Nome de usuário"
+            autocomplete="username"
+            spellcheck="false"
+            bind:value={username}
+            oninput={digitouUsername}
+            aria-invalid={erros.username ? 'true' : undefined}
+            aria-describedby={erros.username ? 'username-erro' : undefined}
+            required
+          />
+          {#if erros.username}
+            <p class="erro" id="username-erro">
+              <Icon name="alert" size={14} />
+              {erros.username}
+            </p>
+          {/if}
+        </div>
+      {/if}
+
+      <div class="campos-comuns">
+        <label class="sr-only" for="campo-email">E-mail</label>
         <input
-          bind:this={campoUsername}
-          id="campo-username"
+          bind:this={campoEmail}
+          id="campo-email"
           class="campo-entrada"
-          name="username"
-          type="text"
-          placeholder="Nome de usuário"
-          autocomplete="username"
-          spellcheck="false"
-          bind:value={username}
-          oninput={digitouUsername}
-          aria-invalid={erros.username ? 'true' : undefined}
-          aria-describedby={erros.username ? 'username-erro' : undefined}
+          name="email"
+          type="email"
+          placeholder="E-mail"
+          autocomplete="email"
+          bind:value={email}
+          aria-invalid={erros.email ? 'true' : undefined}
+          aria-describedby={erros.email ? 'email-erro' : undefined}
           required
         />
-        {#if erros.username}
-          <p class="erro" id="username-erro">
+        {#if erros.email}
+          <p class="erro" id="email-erro">
             <Icon name="alert" size={14} />
-            {erros.username}
+            {erros.email}
           </p>
         {/if}
-      {/if}
 
-      <label class="sr-only" for="campo-email">E-mail</label>
-      <input
-        bind:this={campoEmail}
-        id="campo-email"
-        class="campo-entrada"
-        name="email"
-        type="email"
-        placeholder="E-mail"
-        autocomplete="email"
-        bind:value={email}
-        aria-invalid={erros.email ? 'true' : undefined}
-        aria-describedby={erros.email ? 'email-erro' : undefined}
-        required
-      />
-      {#if erros.email}
-        <p class="erro" id="email-erro">
-          <Icon name="alert" size={14} />
-          {erros.email}
-        </p>
-      {/if}
-
-      <label class="sr-only" for="campo-password">Senha</label>
-      <input
-        id="campo-password"
-        class="campo-entrada"
-        name="password"
-        type="password"
-        placeholder="Senha"
-        autocomplete={modo === 'register' ? 'new-password' : 'current-password'}
-        bind:value={password}
-        aria-invalid={erros.password ? 'true' : undefined}
-        aria-describedby={erros.password ? 'password-erro' : undefined}
-        required
-      />
-      {#if erros.password}
-        <p class="erro" id="password-erro">
-          <Icon name="alert" size={14} />
-          {erros.password}
-        </p>
-      {/if}
-
-      {#if auth.error}
-        <p class="falha" role="alert">
-          <Icon name="alert" size={16} />
-          <span>{auth.error}</span>
-        </p>
-      {/if}
-
-      <div class="acao">
-        <BotaoEntrar
-          {destaque}
-          ocupado={busy}
-          rotulo={busy ? (modo === 'register' ? 'Criando conta…' : 'Entrando…') : modo === 'register' ? 'Criar conta' : 'Entrar'}
+        <label class="sr-only" for="campo-password">Senha</label>
+        <input
+          id="campo-password"
+          class="campo-entrada"
+          name="password"
+          type="password"
+          placeholder="Senha"
+          autocomplete={modo === 'register' ? 'new-password' : 'current-password'}
+          bind:value={password}
+          aria-invalid={erros.password ? 'true' : undefined}
+          aria-describedby={erros.password ? 'password-erro' : undefined}
+          required
         />
-      </div>
+        {#if erros.password}
+          <p class="erro" id="password-erro">
+            <Icon name="alert" size={14} />
+            {erros.password}
+          </p>
+        {/if}
 
-      <button type="button" class="alternar" onclick={alternarModo}>
-        {modo === 'register' ? 'Já tenho uma conta' : 'Criar uma conta'}
-      </button>
+        {#if auth.error}
+          <p class="falha" role="alert">
+            <Icon name="alert" size={16} />
+            <span>{auth.error}</span>
+          </p>
+        {/if}
+
+        <div class="acao">
+          <BotaoEntrar
+            destaque={modo === 'login' ? DESTAQUE_LOGIN : destaque}
+            ocupado={busy}
+            rotulo={busy ? (modo === 'register' ? 'Criando conta…' : 'Entrando…') : modo === 'register' ? 'Criar conta' : 'Entrar'}
+          />
+        </div>
+
+        <p class="alternar">
+          ou
+          <button type="button" onclick={alternarModo}>
+            {modo === 'register' ? 'já tenho uma conta' : 'criar uma conta'}
+          </button>
+        </p>
+      </div>
     </div>
   </form>
 </main>
@@ -251,7 +287,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    overflow-y: auto;
+    overflow: hidden;
     transition:
       opacity 300ms ease,
       transform 380ms var(--ease-saida);
@@ -263,60 +299,109 @@
   }
 
   .titulo {
-    margin: 0 0 8px;
+    --escala-logo: 1;
+    position: relative;
+    flex-shrink: 0;
+    width: 100%;
+    height: calc(var(--altura-logo) * var(--escala-logo));
+    margin: 0;
     line-height: 0;
+    transition: height 420ms cubic-bezier(0.215, 0.61, 0.355, 1);
   }
 
-  .palco {
+  .titulo.cadastro {
+    --escala-logo: 0.8;
+  }
+
+  .marca {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%) scale(var(--escala-logo));
+    transform-origin: center top;
+    transition: transform 420ms cubic-bezier(0.215, 0.61, 0.355, 1);
+  }
+
+  .boas-vindas {
+    margin: 6px 0 0;
+    color: var(--color-nevoa);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .apresentacao {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    min-height: 122px;
+  }
+
+  .recepcao,
+  .previa-perfil {
+    position: absolute;
+    inset: 0;
+  }
+
+  .recepcao {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .previa-perfil {
     display: grid;
     place-items: center;
-    min-height: 96px;
-    padding-bottom: 12px;
   }
 
   .avatar {
-    width: 80px;
-    height: 80px;
+    width: 96px;
+    height: 96px;
     display: grid;
     place-items: center;
+  }
+
+  .avatar :global(.blob-entrada) {
+    display: block;
+    width: 96px;
+    height: 96px;
+    transition: opacity 180ms ease;
+  }
+
+  .esperando :global(.blob-entrada) {
+    opacity: 0.3;
+  }
+
+  .vazio {
+    width: 80px;
+    height: 80px;
+    border: 2px dashed #3a3a40;
+    border-radius: 50%;
+  }
+
+  .palco {
+    flex: 1;
+    width: 100%;
+    min-height: 84px;
+    display: grid;
+    place-items: center;
+    padding: 8px 0 16px;
+    box-sizing: border-box;
   }
 
   .campos {
     width: 100%;
+    flex-shrink: 0;
+  }
+
+  .campos-comuns,
+  .nome-usuario {
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
 
-  .avatar :global(.blob-entrada) {
-    display: block;
-    width: 80px;
-    height: 80px;
-    animation: brotar 350ms var(--ease-mola);
-    transition:
-      opacity 300ms,
-      filter 300ms,
-      transform 300ms;
-  }
-
-  .esperando :global(.blob-entrada) {
-    opacity: 0.3;
-    filter: grayscale(1);
-    transform: scale(0.92);
-  }
-
-  @keyframes brotar {
-    from {
-      transform: scale(0.7);
-      opacity: 0;
-    }
-  }
-
-  .vazio {
-    width: 68px;
-    height: 68px;
-    border-radius: 50%;
-    border: 2px dashed #3a3a40;
+  .nome-usuario {
+    padding-bottom: 12px;
   }
 
   .campo-entrada {
@@ -380,18 +465,32 @@
   }
 
   .alternar {
-    margin-top: 4px;
-    padding: 6px;
-    border: none;
-    background: none;
+    margin: 4px 0 0;
+    text-align: center;
     color: var(--color-nevoa);
     font-size: 13px;
+  }
+
+  .alternar button {
+    padding: 6px 2px;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 2px;
   }
 
-  .alternar:hover {
+  .alternar button:hover {
     color: var(--color-giz);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .titulo,
+    .marca,
+    .avatar :global(.blob-entrada) {
+      transition: none;
+    }
   }
 </style>

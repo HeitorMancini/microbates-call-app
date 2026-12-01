@@ -1,9 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthStore } from '../lib/auth.svelte';
 import AuthScreen from './AuthScreen.svelte';
 
+vi.mock('svelte/motion', () => ({ prefersReducedMotion: { current: true } }));
+
 const BASE = 'https://contas.teste';
+
+class ResizeObserverFalso {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal('ResizeObserver', ResizeObserverFalso);
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -32,18 +41,18 @@ describe('AuthScreen', () => {
     render(AuthScreen, { auth });
 
     expect(screen.queryByLabelText('Nome de usuário')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Criar uma conta' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'criar uma conta' }));
     expect(screen.getByLabelText('Nome de usuário')).toBeInTheDocument();
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Já tenho uma conta' }));
-    expect(screen.queryByLabelText('Nome de usuário')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'já tenho uma conta' }));
+    await waitFor(() => expect(screen.queryByLabelText('Nome de usuário')).toBeNull());
   });
 
   it('cadastro exige nome de usuário', async () => {
     const auth = new AuthStore('wss://contas.teste', vi.fn());
     render(AuthScreen, { auth });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Criar uma conta' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'criar uma conta' }));
     await fireEvent.input(screen.getByLabelText('E-mail'), { target: { value: 'ana@exemplo.com' } });
     await fireEvent.input(screen.getByLabelText('Senha'), { target: { value: '12345678' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Criar conta' }));
