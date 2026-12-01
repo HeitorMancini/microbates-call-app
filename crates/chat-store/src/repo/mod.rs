@@ -1,6 +1,7 @@
 //! Typed repository layer built on sqlx (runtime-checked queries) against the
 //! `chat-store` schema.
 
+pub mod messages;
 pub mod users;
 
 use crate::crypto::CryptoError;
@@ -19,6 +20,8 @@ pub enum RepoError {
     DuplicateEmail,
     #[error("username already in use")]
     DuplicateUsername,
+    #[error("not found")]
+    NotFound,
 }
 
 /// Maps a unique-violation (SQLSTATE 23505) on one of the `users` table's partial unique
