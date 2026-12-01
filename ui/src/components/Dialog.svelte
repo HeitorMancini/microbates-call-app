@@ -6,8 +6,9 @@
     open = $bindable(false),
     title,
     id,
+    largo = false,
     children,
-  }: { open?: boolean; title: string; id: string; children: Snippet } = $props();
+  }: { open?: boolean; title: string; id: string; largo?: boolean; children: Snippet } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
 
@@ -21,6 +22,7 @@
 <dialog
   bind:this={dialog}
   class="painel-dialogo"
+  class:largo
   aria-labelledby="{id}-titulo"
   onclose={() => (open = false)}
   onclick={(e) => {
@@ -40,6 +42,10 @@
 </dialog>
 
 <style>
+  .painel-dialogo.largo {
+    width: min(720px, calc(100vw - 2rem));
+  }
+
   .topo {
     display: flex;
     align-items: center;

@@ -3,23 +3,36 @@
   import AuthScreen from './components/AuthScreen.svelte';
   import ConviteRecebido from './components/ConviteRecebido.svelte';
   import ControlesJanela from './components/ControlesJanela.svelte';
-  import EntrarConvite from './components/EntrarConvite.svelte';
   import FundoAscii from './components/FundoAscii.svelte';
+  import HomeScreen from './components/HomeScreen.svelte';
   import LogoMicro from './components/LogoMicro.svelte';
   import RoomScreen from './components/RoomScreen.svelte';
   import type { AuthStore } from './lib/auth.svelte';
   import { conviteDoHash } from './lib/convite';
-  import { animarPara, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_SALA } from './lib/janela';
-  import type { RodaStore } from './lib/rodas.svelte';
+  import { animarPara, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_HOME, TAMANHO_SALA } from './lib/janela';
+  import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
   import type { RoomStore } from './lib/room.svelte';
+  import type { Call, Roda } from './lib/types';
 
-  let { auth, rodas, store }: { auth: AuthStore; rodas: RodaStore; store: RoomStore } = $props();
+  let {
+    auth,
+    rodas,
+    presence,
+    store,
+  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore } = $props();
 
   type FaseSala = 'entrada' | 'abrindo' | 'sala' | 'fechando';
   const DISSOLVER_MS = 380;
 
   let faseSala = $state<FaseSala>('entrada');
   let rodada = 0;
+
+  /** Com uma call ativa, o usuário pode estar vendo a home (a call segue rodando). */
+  let naHome = $state(false);
+
+  /** PLACEHOLDER (Tarefa 9): roda cujo chat foi pedido na home. A Tarefa 9 troca isto pelo
+   * painel de chat real; por ora só guarda o id (exposto em `data-chat-roda-id`). */
+  let chatRodaId = $state<string | null>(null);
 
   /** Código de convite pendente (`#/convite/<code>`), lido uma vez no início e mantido
    * em memória até ser resolvido — sobrevive à troca entre login e cadastro. */
@@ -57,11 +70,35 @@
     conviteCodigo = null;
   }
 
-  // Coreografia: entrar dissolve o card e expande a janela até a chamada;
-  // sair escurece a chamada e encolhe a janela de volta ao card.
+  // Coreografia: entrar dissolve a home e expande a janela até a chamada;
+  // sair (ou ir para a home com a call ativa) escurece a chamada e volta ao tamanho da home.
   $effect(() => {
-    const dentro = store.presente;
-    untrack(() => coreografar(dentro));
+    if (!store.presente) naHome = false;
+  });
+
+  // Sessão revogada com uma call aberta: não deixa call fantasma.
+  $effect(() => {
+    if (auth.status === 'signedOut' && store.presente) untrack(() => void store.leave());
+  });
+
+  const dentro = $derived(store.presente && !naHome);
+
+  $effect(() => {
+    const d = dentro;
+    untrack(() => coreografar(d));
+  });
+
+  const tamanhoFora = () =>
+    auth.status === 'signedIn'
+      ? animarPara(TAMANHO_HOME, { minimo: MINIMO_SALA, redimensionavel: true })
+      : animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
+
+  // Entrar/sair da conta fora da call troca a janela entre o card de entrada e a home.
+  $effect(() => {
+    const status = auth.status;
+    untrack(() => {
+      if (faseSala === 'entrada' && status !== 'checking') void tamanhoFora();
+    });
   });
 
   function coreografar(dentro: boolean) {
@@ -77,10 +114,24 @@
         faseSala = 'fechando';
         await esperar(DISSOLVER_MS);
         if (rodada !== atual) return;
-        await animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
+        await tamanhoFora();
         if (rodada === atual) faseSala = 'entrada';
       }
     })();
+  }
+
+  // Abrir uma call a partir de um cartão: se já há outra call ativa, sai dela antes
+  // (o LiveKit é uma sala por vez).
+  async function entrarNaCall(roda: Roda, call: Call) {
+    if (store.presente) {
+      if (store.call?.id === call.id) {
+        naHome = false;
+        return;
+      }
+      await store.leave();
+    }
+    naHome = false;
+    await store.join(roda, call, auth.serverUrl);
   }
 
   const naSala = $derived(faseSala === 'sala' || faseSala === 'fechando');
@@ -90,14 +141,14 @@
   <p class="modo-teste">Modo de demonstração: participantes e imagens simulados.</p>
 {/if}
 
-<FundoAscii escuro={naSala || faseSala === 'abrindo'} />
+<FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
 {#if store.backend.kind !== 'web'}
-  <ControlesJanela maximizar={naSala} />
+  <ControlesJanela maximizar={naSala || auth.status === 'signedIn'} />
 {/if}
 
 {#if naSala}
   <div class="tela sala" class:fechando={faseSala === 'fechando'}>
-    <RoomScreen {store} />
+    <RoomScreen {store} onrodas={() => (naHome = true)} />
   </div>
 {:else if auth.status === 'checking'}
   <div class="tela">
@@ -116,24 +167,16 @@
     <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
   </div>
 {:else}
-  <!-- Home mínima: a tela de verdade (perfil, cartões de roda, peek) é a Tarefa 8A. -->
-  <div class="tela">
-    <main class="home-provisoria">
-      <LogoMicro tamanho={70} />
-      <p>
-        Olá, <strong>{auth.user?.displayName ?? auth.user?.username}</strong>.
-      </p>
-      <p class="aviso">A home de verdade está chegando.</p>
-      <EntrarConvite {rodas} />
-      {#if rodas.rodas.length > 0}
-        <ul class="rodas">
-          {#each rodas.rodas as roda (roda.id)}
-            <li>{roda.name}</li>
-          {/each}
-        </ul>
-      {/if}
-      <button type="button" class="botao" onclick={() => auth.signOut()}>Sair</button>
-    </main>
+  <div class="tela" data-chat-roda-id={chatRodaId ?? undefined}>
+    <HomeScreen
+      {auth}
+      {rodas}
+      {presence}
+      {store}
+      onentrar={(roda, call) => void entrarNaCall(roda, call)}
+      onchat={(roda) => (chatRodaId = roda.id)}
+      onvoltar={() => (naHome = false)}
+    />
   </div>
 {/if}
 
@@ -181,8 +224,7 @@
     }
   }
 
-  .checando,
-  .home-provisoria {
+  .checando {
     height: 100%;
     display: grid;
     place-items: center;
@@ -190,18 +232,5 @@
     padding: 32px;
     box-sizing: border-box;
     text-align: center;
-  }
-
-  .aviso {
-    margin: 0;
-    color: var(--color-nevoa);
-    font-size: 13px;
-  }
-
-  .rodas {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    color: var(--color-nevoa);
   }
 </style>

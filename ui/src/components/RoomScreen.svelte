@@ -3,14 +3,14 @@
   import { arrastavel } from '../lib/janela';
   import type { ConnectionStatus } from '../lib/types';
   import ControlBar from './ControlBar.svelte';
-  import Dialog from './Dialog.svelte';
-  import DeviceSettings from './DeviceSettings.svelte';
+  import DialogoConfiguracoes from './DialogoConfiguracoes.svelte';
   import Icon from './Icon.svelte';
   import IndicadorAtualizacao from './IndicadorAtualizacao.svelte';
   import Palco from './Palco.svelte';
   import SeletorSala from './SeletorSala.svelte';
 
-  let { store }: { store: RoomStore } = $props();
+  /** `onrodas`: volta à home sem sair da call (ela segue ativa, com a barra "Em call"). */
+  let { store, onrodas }: { store: RoomStore; onrodas?: () => void } = $props();
 
   const STATUS_LABEL: Record<ConnectionStatus, string> = {
     connected: 'Conectado',
@@ -64,6 +64,11 @@
       <SeletorSala atual={store.roomName} {salas} ocupado={store.trocando} onescolher={onescolherSala} />
     </h1>
     <div class="acoes">
+      {#if onrodas}
+        <button type="button" class="quad" aria-label="Ver rodas (a call continua)" onclick={onrodas}>
+          <Icon name="roda" size={26} />
+        </button>
+      {/if}
       <button type="button" class="quad" aria-label="Configurações" onclick={() => (devicesOpen = true)}>
         <Icon name="settings" size={26} />
       </button>
@@ -96,9 +101,7 @@
   <div class="sr-only" aria-live="polite" aria-atomic="true">{store.announcement}</div>
 </div>
 
-<Dialog bind:open={devicesOpen} id="dispositivos" title="Configurações">
-  <DeviceSettings {store} onDone={() => (devicesOpen = false)} />
-</Dialog>
+<DialogoConfiguracoes {store} bind:open={devicesOpen} />
 
 <style>
   .sala {

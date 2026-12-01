@@ -36,20 +36,44 @@ test('tela de entrada por conta é acessível e valida o formulário', async ({ 
   await expectNoA11yViolations(page);
 });
 
-test('login com uma conta existente leva à home (provisória)', async ({ page }) => {
+test('login com uma conta existente leva à home dividida', async ({ page }) => {
   await signIn(page);
-  await expect(page.getByText('Roda Demo')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Roda Demo/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Editar perfil' })).toBeVisible();
   await expectNoA11yViolations(page);
 });
 
-test('cadastro de uma conta nova também leva à home', async ({ page }) => {
+test('cadastro, criar roda, espiar vazia, hover do avatar e editar perfil', async ({ page }) => {
   await page.goto('/?mock=1');
   await page.getByRole('button', { name: 'Criar uma conta' }).click();
   await page.getByLabel('Nome de usuário').fill(`ana${Date.now()}`);
   await page.getByLabel('E-mail', { exact: true }).fill(`ana${Date.now()}@exemplo.com`);
   await page.getByLabel('Senha', { exact: true }).fill('umasenhaboa');
   await page.getByRole('button', { name: 'Criar conta' }).click();
-  await expect(page.getByText('A home de verdade está chegando.')).toBeVisible();
+  await expect(page.getByText('Você ainda não está em nenhuma roda.')).toBeVisible();
+
+  await page.getByRole('button', { name: /Criar roda/ }).click();
+  await page.getByLabel('Nome da roda').fill('Nova Roda');
+  await page.getByRole('button', { name: 'Criar', exact: true }).click();
+  const cartao = page.getByRole('button', { name: /Nova Roda/ });
+  await expect(cartao).toBeVisible();
+
+  await page.getByRole('button', { name: 'Espiar roda' }).click();
+  await expect(page.getByText(/sem áudio/i)).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const avatar = page.getByTestId('perfil-avatar');
+  await cartao.hover();
+  await expect(avatar.locator('xpath=..')).toHaveCSS('transform', /matrix/);
+
+  await page.getByRole('button', { name: 'Editar perfil' }).click();
+  await page.getByLabel('Nome de exibição').fill('Ana Nova');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Ana Nova', { exact: true }).first()).toBeVisible();
+  await page.getByRole('radio', { name: 'Azul' }).click();
+  await expect(page.getByRole('radio', { name: 'Azul' })).toHaveAttribute('aria-checked', 'true');
+  await expectNoA11yViolations(page);
 });
 
 test('login com senha errada mostra o erro do servidor', async ({ page }) => {
@@ -60,8 +84,8 @@ test('login com senha errada mostra o erro do servidor', async ({ page }) => {
 // As jornadas abaixo (entrar numa chamada, mutar, compartilhar tela, trocar de
 // chamada, etc.) dependiam do antigo formulário de nome/senha da sala, que entrava
 // direto numa call. Agora entrar numa call passa pela home (cartões de roda,
-// seleção de chamada), que é construída na Tarefa 8A — fica para lá restaurar esses
-// fluxos ponta a ponta contra a UI de verdade.
+// seleção de chamada). Continuam pulados: o mock de presença não povoa calls, então
+// restaurá-los ponta a ponta fica para uma tarefa própria com um mock de presença.
 test.skip('fluxo completo: entrar, ver participantes, mutar, compartilhar e sair', async () => {});
 test.skip('troca de sala mantém o mudo', async () => {});
 test.skip('visualizador mostra a tela de outra pessoa e entra em tela cheia', async () => {});

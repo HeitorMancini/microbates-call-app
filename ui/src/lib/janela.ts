@@ -9,6 +9,7 @@ export interface Tamanho {
 
 export const TAMANHO_ENTRADA: Tamanho = { width: 360, height: 540 };
 export const TAMANHO_SALA: Tamanho = { width: 1100, height: 720 };
+export const TAMANHO_HOME: Tamanho = { width: 960, height: 620 };
 export const MINIMO_SALA: Tamanho = { width: 720, height: 520 };
 
 const ativa = isTauri();

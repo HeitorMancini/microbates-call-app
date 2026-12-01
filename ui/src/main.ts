@@ -5,7 +5,8 @@ import App from './App.svelte';
 import { createBackend } from './lib/api';
 import { AuthStore } from './lib/auth.svelte';
 import { createMockServerApi } from './lib/mock';
-import { RodaStore } from './lib/rodas.svelte';
+import { PresenceStore, RodaStore } from './lib/rodas.svelte';
+import { createAuthedRequest } from './lib/serverApi';
 import { RoomStore } from './lib/room.svelte';
 import { DEFAULT_SERVER_URL } from './lib/types';
 
@@ -21,11 +22,14 @@ const rodas = new RodaStore(serverUrl, (forceRefresh) => auth.accessToken(forceR
   fetchImpl,
   selfUserId: () => auth.user?.id ?? null,
 });
+const presence = new PresenceStore(
+  createAuthedRequest(serverUrl, (forceRefresh) => auth.accessToken(forceRefresh), fetchImpl),
+);
 const store = new RoomStore(backend, () => auth.accessToken());
 
 const app = mount(App, {
   target: document.getElementById('app')!,
-  props: { auth, rodas, store },
+  props: { auth, rodas, presence, store },
 });
 
 export default app;

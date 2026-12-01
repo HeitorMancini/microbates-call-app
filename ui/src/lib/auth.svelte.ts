@@ -78,6 +78,8 @@ export class AuthStore {
   status = $state<AuthStatus>('checking');
   error = $state<string | null>(null);
   busy = $state(false);
+  /** Sobe a cada foto enviada: `AccountUser` não traz `avatarKey`, então é a chave de cache da própria foto. */
+  avatarVersion = $state(0);
 
   readonly serverUrl: string;
   #fetch: typeof fetch;
@@ -237,6 +239,7 @@ export class AuthStore {
       const token = await this.accessToken();
       const bytes = await file.arrayBuffer();
       this.user = await requestWithRawBody<AccountUser>(this.#fetch, this.serverUrl, '/me/avatar', 'PUT', token, bytes);
+            this.avatarVersion += 1;
       return true;
     } catch (err) {
       this.error = errorMessage(err);
