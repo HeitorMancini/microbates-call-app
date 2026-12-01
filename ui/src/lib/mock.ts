@@ -584,6 +584,16 @@ export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typ
       return json(roda);
     }
 
+    const previewMatch = /^\/invites\/([^/]+)$/.exec(path);
+    if (previewMatch && method === 'GET') {
+      const invite = inviteLinks.get(previewMatch[1]);
+      if (!invite) return errorResponse(404, 'convite não encontrado');
+      if (new Date(invite.expiresAt).getTime() < Date.now()) return errorResponse(410, 'convite expirado');
+      const roda = rodas.get(invite.rodaId);
+      if (!roda) return errorResponse(410, 'roda excluída');
+      return json({ rodaName: roda.name, memberCount: roda.memberCount });
+    }
+
     const redeemMatch = /^\/invites\/([^/]+)\/redeem$/.exec(path);
     if (redeemMatch && method === 'POST') {
       const invite = inviteLinks.get(redeemMatch[1]);
@@ -592,6 +602,7 @@ export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typ
       }
       const roda = rodas.get(invite.rodaId);
       if (!roda) return errorResponse(404, 'Não encontrado.');
+      if (memberships.get(account.id)?.has(roda.id)) return errorResponse(409, 'já é membro dessa roda');
       memberships.set(account.id, (memberships.get(account.id) ?? new Set()).add(roda.id));
       roda.memberCount += 1;
       return json(roda);

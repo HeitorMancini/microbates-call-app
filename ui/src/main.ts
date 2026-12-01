@@ -3,13 +3,29 @@ import './app.css';
 import 'blobatar/motion.css';
 import App from './App.svelte';
 import { createBackend } from './lib/api';
+import { AuthStore } from './lib/auth.svelte';
+import { createMockServerApi } from './lib/mock';
+import { RodaStore } from './lib/rodas.svelte';
 import { RoomStore } from './lib/room.svelte';
+import { DEFAULT_SERVER_URL } from './lib/types';
 
-const store = new RoomStore(createBackend());
+const backend = createBackend();
+const serverUrl = DEFAULT_SERVER_URL;
+// Em modo mock (`?mock=1` ou fora do Tauri), a conta também conversa com o fake em
+// memória de `createMockServerApi` (mesma conta demo usada para o resto do app).
+const fetchImpl: typeof fetch =
+  backend.kind === 'mock' ? createMockServerApi(serverUrl) : (...a) => fetch(...a);
+
+const auth = new AuthStore(serverUrl, fetchImpl);
+const rodas = new RodaStore(serverUrl, (forceRefresh) => auth.accessToken(forceRefresh), {
+  fetchImpl,
+  selfUserId: () => auth.user?.id ?? null,
+});
+const store = new RoomStore(backend, () => auth.accessToken());
 
 const app = mount(App, {
   target: document.getElementById('app')!,
-  props: { store },
+  props: { auth, rodas, store },
 });
 
 export default app;

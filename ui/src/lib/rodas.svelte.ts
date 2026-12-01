@@ -3,12 +3,14 @@
 // `document.hidden` do polling de presença, que é injetável/guardado para os testes.
 
 import { SvelteSet } from 'svelte/reactivity';
-import { createAuthedRequest, connectRodaSocket, errorMessageFrom } from './serverApi';
+import { parseConvite } from './convite';
+import { ApiError, createAuthedRequest, connectRodaSocket, errorMessageFrom } from './serverApi';
 import type {
   Call,
   CallPresence,
   Invitation,
   InviteLink,
+  InvitePreview,
   Roda,
   RodaEvent,
 } from './types';
@@ -94,17 +96,10 @@ export class PresenceStore {
   }
 }
 
-const INVITE_CODE_RE = /^[0-9A-Za-z]{6,16}$/;
-
 /** Extrai o código de um link de convite (`.../#/convite/<code>`) ou aceita um código
- * já isolado; devolve `null` para entradas inválidas. */
-export function extractInviteCode(linkOrCode: string): string | null {
-  const trimmed = linkOrCode.trim();
-  if (!trimmed) return null;
-  const match = /\/convite\/([^/?#\s]+)/.exec(trimmed);
-  const code = match ? match[1] : trimmed;
-  return INVITE_CODE_RE.test(code) ? code : null;
-}
+ * já isolado; devolve `null` para entradas inválidas. Mesma regra de `lib/convite.ts`
+ * (`parseConvite`), mantida aqui com esse nome por compatibilidade com quem já a importa. */
+export const extractInviteCode = parseConvite;
 
 function findRodaWithCall(rodas: Roda[], callId: string): Roda | undefined {
   return rodas.find((r) => r.calls.some((c) => c.id === callId));
@@ -167,6 +162,38 @@ export class RodaStore {
     } catch (err) {
       this.error = errorMessageFrom(err);
       return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Prévia de um convite por link antes de entrar (`GET /invites/{code}`); usado por
+   * `ConviteRecebido` para mostrar "Entrar na roda <nome>?". `null` em erro (código
+   * inválido/expirado/revogado/esgotado ou roda excluída — a mensagem fica em `error`). */
+  async previewInvite(code: string): Promise<InvitePreview | null> {
+    this.error = null;
+    try {
+      return await this.#api<InvitePreview>(`/invites/${code}`);
+    } catch (err) {
+      this.error = errorMessageFrom(err);
+      return null;
+    }
+  }
+
+  /** Resgata um convite por código já extraído (ver `ConviteRecebido`/`lib/convite.ts`).
+   * Um `409` (já é membro) não é tratado como erro: `alreadyMember` avisa o chamador
+   * para seguir em frente mesmo assim (a roda já está na lista de qualquer forma). */
+  async acceptInviteCode(code: string): Promise<{ ok: boolean; alreadyMember: boolean }> {
+    this.busy = true;
+    this.error = null;
+    try {
+      const roda = await this.#api<Roda>(`/invites/${code}/redeem`, { method: 'POST' });
+      this.#upsertRoda(roda);
+      return { ok: true, alreadyMember: false };
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) return { ok: true, alreadyMember: true };
+      this.error = errorMessageFrom(err);
+      return { ok: false, alreadyMember: false };
     } finally {
       this.busy = false;
     }
