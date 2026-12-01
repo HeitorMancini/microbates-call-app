@@ -102,19 +102,23 @@ pub async fn register(
 ) -> Result<User, AuthError> {
     if !username_is_valid(username) {
         return Err(AuthError::Invalid(
-            "username must be 3-32 characters of letters, digits, '_', '.', or '-'".to_string(),
+            "o nome de usuário deve ter de 3 a 32 caracteres: letras, números, '_', '.' ou '-'"
+                .to_string(),
         ));
     }
     if password.len() < 8 {
         return Err(AuthError::Invalid(
-            "password must be at least 8 characters".to_string(),
+            "a senha deve ter pelo menos 8 caracteres".to_string(),
         ));
     }
     if !email.contains('@') {
-        return Err(AuthError::Invalid("email must contain '@'".to_string()));
+        return Err(AuthError::Invalid("o e-mail deve conter '@'".to_string()));
     }
 
-    let password_hash = hash_password(password);
+    let owned = password.to_owned();
+    let password_hash = tokio::task::spawn_blocking(move || hash_password(&owned))
+        .await
+        .map_err(|_| AuthError::Invalid("falha interna ao processar a senha".to_string()))?;
 
     users::create_user(
         pool,
@@ -150,10 +154,11 @@ pub async fn login(
         .filter(|user| user.status == "active")
         .and_then(|user| user.password_hash.clone());
 
-    let verified = match real_hash.as_deref() {
-        Some(hash) => verify_password(password, hash),
-        None => verify_password(password, dummy_hash()),
-    };
+    let owned = password.to_owned();
+    let hash_to_check = real_hash.clone().unwrap_or_else(|| dummy_hash().to_owned());
+    let verified = tokio::task::spawn_blocking(move || verify_password(&owned, &hash_to_check))
+        .await
+        .unwrap_or(false);
 
     match found {
         Some(user) if verified && real_hash.is_some() => Ok(user),

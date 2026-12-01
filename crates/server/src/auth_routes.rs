@@ -112,9 +112,9 @@ async fn issue_tokens(
 ) -> Result<AuthResponse, Box<Response>> {
     let session = sessions::create_session(&state.pool, user_id, None, None)
         .await
-        .map_err(|_| Box::new(error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")))?;
+        .map_err(|_| Box::new(error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno")))?;
     let access_token = crate::jwt::issue(&state.config.jwt_secret, user_id, session.session_id)
-        .map_err(|_| Box::new(error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")))?;
+        .map_err(|_| Box::new(error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno")))?;
     Ok(AuthResponse {
         access_token,
         refresh_token: session.refresh_token,
@@ -139,6 +139,13 @@ async fn register(
     );
 
     if !state.limiter.check(&key, Rule::RegisterAttempt) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "muitas tentativas, tente novamente mais tarde",
+        );
+    }
+
+    if state.limiter.is_blocked(&key, Rule::LoginOrRegisterFailure) {
         return error(
             StatusCode::TOO_MANY_REQUESTS,
             "muitas tentativas, tente novamente mais tarde",
@@ -173,11 +180,11 @@ async fn register(
             }
             match err {
                 AuthError::Invalid(message) => error(StatusCode::BAD_REQUEST, message),
-                AuthError::DuplicateEmail => error(StatusCode::CONFLICT, "email already in use"),
+                AuthError::DuplicateEmail => error(StatusCode::CONFLICT, "e-mail já em uso"),
                 AuthError::DuplicateUsername => {
-                    error(StatusCode::CONFLICT, "username already in use")
+                    error(StatusCode::CONFLICT, "nome de usuário já em uso")
                 }
-                _ => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+                _ => error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
             }
         }
     }
@@ -194,6 +201,13 @@ async fn login(
         peer.map(|Extension(ConnectInfo(addr))| addr),
         state.config.trust_forwarded_for,
     );
+
+    if state.limiter.is_blocked(&key, Rule::LoginOrRegisterFailure) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "muitas tentativas, tente novamente mais tarde",
+        );
+    }
 
     let Json(req) = match body {
         Ok(body) => body,
@@ -214,7 +228,7 @@ async fn login(
             }
             error(StatusCode::UNAUTHORIZED, INVALID_CREDENTIALS_MESSAGE)
         }
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     }
 }
 
@@ -237,12 +251,12 @@ async fn refresh(
                     .fetch_optional(&state.pool)
                     .await
             else {
-                return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
+                return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno");
             };
             let Ok(access_token) =
                 crate::jwt::issue(&state.config.jwt_secret, user_id, new_session.session_id)
             else {
-                return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
+                return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno");
             };
             Json(AuthResponse {
                 access_token,
@@ -254,14 +268,14 @@ async fn refresh(
         Err(AuthError::Expired) | Err(AuthError::Reuse) => {
             error(StatusCode::UNAUTHORIZED, UNAUTHORIZED_MESSAGE)
         }
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     }
 }
 
 async fn logout(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
     match sessions::revoke_session(&state.pool, user.session_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     }
 }
 
@@ -288,8 +302,8 @@ pub(crate) async fn build_me_response(pool: &sqlx::PgPool, user_id: Uuid) -> Res
             .await;
     let username = match username {
         Ok(Some(username)) => username,
-        Ok(None) => return error(StatusCode::NOT_FOUND, "not found"),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Ok(None) => return error(StatusCode::NOT_FOUND, "não encontrado"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     };
 
     match chat_store::repo::profiles::get_profile(pool, user_id).await {
@@ -301,8 +315,10 @@ pub(crate) async fn build_me_response(pool: &sqlx::PgPool, user_id: Uuid) -> Res
             has_avatar: profile.avatar_key.is_some(),
         })
         .into_response(),
-        Err(chat_store::repo::RepoError::NotFound) => error(StatusCode::NOT_FOUND, "not found"),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Err(chat_store::repo::RepoError::NotFound) => {
+            error(StatusCode::NOT_FOUND, "não encontrado")
+        }
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     }
 }
 

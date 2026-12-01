@@ -67,6 +67,15 @@ impl Limiter {
         Self::default()
     }
 
+    /// Reports whether `key` has already used up `rule`'s limit in the current window,
+    /// without recording an occurrence.
+    pub fn is_blocked(&self, key: &str, rule: Rule) -> bool {
+        let windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        windows
+            .get(&(key.to_owned(), rule))
+            .is_some_and(|w| w.started_at.elapsed() < rule.window() && w.count >= rule.limit())
+    }
+
     /// Records one occurrence of `rule` for `key` and reports whether it is still within
     /// the limit (`true`) or the limit has just been exceeded (`false`).
     pub fn check(&self, key: &str, rule: Rule) -> bool {

@@ -141,31 +141,31 @@ async fn issue_token(
     };
 
     let Ok(call_id) = Uuid::parse_str(req.room.trim()) else {
-        return error(StatusCode::BAD_REQUEST, "invalid room id");
+        return error(StatusCode::BAD_REQUEST, "id de sala inválido");
     };
 
     let call = match rodas::get_call(&state.pool, call_id).await {
         Ok(Some(call)) => call,
-        Ok(None) => return error(StatusCode::NOT_FOUND, "not found"),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Ok(None) => return error(StatusCode::NOT_FOUND, "não encontrado"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     };
 
     match roda_is_alive(&state.pool, call.roda_id).await {
         Ok(true) => {}
-        Ok(false) => return error(StatusCode::NOT_FOUND, "not found"),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Ok(false) => return error(StatusCode::NOT_FOUND, "não encontrado"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     }
 
     match rodas::get_member_role(&state.pool, call.roda_id, user.user_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return error(StatusCode::FORBIDDEN, NOT_MEMBER_MESSAGE),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     }
 
     let display_name = match display_name_of(&state.pool, user.user_id).await {
         Ok(Some(name)) => name,
-        Ok(None) => return error(StatusCode::NOT_FOUND, "not found"),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Ok(None) => return error(StatusCode::NOT_FOUND, "não encontrado"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     };
 
     let room = format!("call-{}", call.id);
@@ -180,7 +180,7 @@ async fn issue_token(
     );
     let token = match crate::livekit::encode(&claims, &state.config.livekit_api_secret) {
         Ok(token) => token,
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
     };
 
     Json(TokenResponse {

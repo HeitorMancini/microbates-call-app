@@ -229,8 +229,25 @@ async fn eleventh_login_failure_and_sixth_register_in_an_hour_are_429() {
     let (status, _) = send(app.clone(), post("/auth/login", eleventh)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 
-    // Independently, a sixth registration attempt in the same hour (from the same client
-    // key) is blocked even though each one is otherwise valid. `carol`'s register above
+    // Once blocked, even the correct password is refused (no success oracle).
+    let correct = json!({ "email": "carol@example.com", "password": "correct-horse" });
+    let (status, _) = send(app.clone(), post("/auth/login", correct)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn sixth_register_in_an_hour_is_429() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let app = app(pool);
+
+    let register =
+        json!({ "username": "carol2", "email": "carol2@example.com", "password": "correct-horse" });
+    send(app.clone(), post("/auth/register", register)).await;
+
+    // A sixth registration attempt in the same hour (from the same client
+    // key) is blocked even though each one is otherwise valid. `carol2`'s register above
     // already counts as the first of the five allowed per hour.
     for i in 0..4 {
         let register = json!({
