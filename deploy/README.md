@@ -1,4 +1,41 @@
-# Servidor do Sheeshcord na Oracle Cloud (Always Free)
+# Servidor do Sheeshcord (casa ou Oracle Cloud)
+
+## Alvo de produção (leia antes de implantar)
+
+- **Produção atual: servidor doméstico x86_64 (Ubuntu), IP dinâmico, HTTPS na porta
+  `8443`** (a Vivo bloqueia 80/443). É o alvo do `deploy.yml`, que publica só
+  `linux/amd64` (como já era na `main`) e do app (`wss://live.microbates.com:8443`,
+  `ui/src/lib/types.ts`). O `server` escuta em `127.0.0.1:7890` atrás do Caddy.
+- Os passos das seções 1-4 (VM Oracle ARM64) são a alternativa de referência. Para usar
+  Oracle, adicione `linux/arm64` em `platforms:` do `deploy.yml` e use `DOMAIN` sem porta (443).
+- O `Caddyfile` e o `docker-compose.yml` de `/opt/sheeshcord` no servidor doméstico são
+  mantidos à mão (Caddy com DNS-01 da Hostinger) e **não** são sobrescritos pelo deploy.
+- **Confirmar antes do deploy (não verificado):** (1) que o Caddyfile do servidor usa o site
+  `live.microbates.com:8443` com DNS-01 (TLS-ALPN/HTTP-01 não funcionam fora da 80/443);
+  (2) `docker compose config` e `caddy validate` (nunca foram executados com estes arquivos);
+  (3) a arquitetura do servidor (`uname -m` = `x86_64`).
+
+## Cutover: contas e rodas (ordem obrigatória)
+
+O `pwa.yml` publica a nova UI no GitHub Pages a cada push em `main` que mexa em `ui/`; a UI
+nova só funciona contra o server novo (`/auth/*`). Por isso:
+
+1. **Antes de mergear:** prepare o servidor (não depende do merge):
+   - copie os `docker-compose.yml`/`Caddyfile` novos para `/opt/sheeshcord` (mesclando à mão
+     no servidor doméstico: Postgres, volume `avatars` e as rotas `@server` do Caddy);
+   - acrescente ao `.env`: `POSTGRES_PASSWORD`, `JWT_SECRET`, `APP_HMAC_KEY`,
+     `APP_DATA_KEY_V1` (guarde as chaves em backup) e `DOMAIN` conforme acima;
+   - rode `docker compose config` e `caddy validate`.
+2. **Publique a imagem do server** (`deploy.yml`: Actions → *Run workflow* na branch, ou
+   merge) e suba a stack: `docker compose pull && docker compose up -d`. As migrações do
+   Postgres rodam ao iniciar o `server`. Confira
+   `curl https://live.microbates.com:8443/health` e um cadastro/login de teste. Remova a
+   imagem antiga: `docker rm -f sheeshcord-token-server-1; docker image prune -f`.
+3. **Só então mergeie** (o `pwa.yml` publica o PWA). Se a UI sair antes, usuários do PWA
+   veem erros até o server novo subir; reverter = re-executar o `pwa.yml` do commit anterior.
+4. **Apps desktop antigos** perdem acesso: `/token` passa a exigir conta e responde 401
+   "Entre com sua conta (atualize o app)". Publique a release (`release.yml`, tag `v*`)
+   para o auto-update entregar a versão nova.
 
 Stack: **LiveKit** (SFU de mídia) + **Postgres 16** (contas, rodas, mensagens) +
 **server** (contas, rodas, convites, mensagens, presença e tokens do LiveKit) +

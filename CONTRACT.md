@@ -1,12 +1,12 @@
 # Contrato entre módulos (Sheeshcord)
 
 App de voz + compartilhamento de tela + chat de texto para rodas de amigos, servidor
-LiveKit em `https://live.microbates.com` (Oracle Cloud). Tauri 2 + Svelte 5 (UI) + núcleo
+LiveKit em `https://live.microbates.com:8443` (servidor doméstico x86_64, ver `deploy/README.md`). Tauri 2 + Svelte 5 (UI) + núcleo
 Rust; mídia nativa (SDK Rust do LiveKit). O servidor HTTP (`crates/server`) é um servidor
 de contas: cadastro/login, rodas (grupos), convites, chamadas de voz, mensagens e
 presença — não existe mais um servidor de senha única por sala.
 
-## Servidor de contas (HTTP, Axum; porta padrão `8080`, ver `Config`)
+## Servidor de contas (HTTP, Axum; escuta em `127.0.0.1:7890` por padrão, atrás do Caddy; ver `Config`)
 
 Toda resposta de erro é `{"error": string}`. Rotas autenticadas (todas exceto
 `/auth/register`, `/auth/login`, `/auth/refresh`) exigem
@@ -130,6 +130,7 @@ filtrando esses participantes da lista/roster).
   `room` é o UUID da chamada (`call.id`); `accessToken` é o access token da conta
   logada (nunca mais nome/senha — ver `crates/core::JoinParams`, cujo `Debug` redige
   `access_token` como `"<redacted>"`).
+- `update_access_token({ accessToken: string })` -> `void`: a UI reenvia o access token renovado (a cada 30 s confere/renova) enquanto há call; reconexões e `viewer_credentials` usam sempre o mais recente (o token da conta expira em 15 min). Sem call ativa, é ignorado.
 - `leave_room()` -> `void`
 - `set_muted({ muted: boolean })`, `set_deafened({ deafened: boolean })`
 - `list_audio_devices()` -> `{ inputs: Device[], outputs: Device[] }` (`Device = { id: string, name: string }`)

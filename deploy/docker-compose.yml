@@ -1,4 +1,5 @@
-# Sheeshcord em produção (Oracle Cloud Always Free, Ubuntu ARM64).
+# Sheeshcord: stack de referência (produção atual: servidor doméstico x86_64, porta pública
+# 8443; a opção VM Oracle ARM64 também funciona — veja deploy/README.md).
 # Uso: cp .env.example .env && editar && docker compose up -d
 # Rede "host": o LiveKit precisa de muitas portas UDP e de ver o IP real.
 name: sheeshcord

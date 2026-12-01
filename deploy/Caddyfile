@@ -1,5 +1,7 @@
 # TLS automático (Let's Encrypt, HTTP-01): o DNS de {$DOMAIN} precisa apontar para esta VM
-# e as portas 80/443 precisam estar abertas.
+# e as portas 80/443 precisam estar abertas (VM Oracle). No servidor doméstico a porta pública
+# é 8443 (o app usa wss://live.microbates.com:8443): use DOMAIN=live.microbates.com:8443 e
+# um desafio ACME que funcione fora da 80/443 (DNS-01 da Hostinger); veja deploy/README.md.
 {$DOMAIN} {
 	# server: contas, rodas, convites, mensagens, presença, token e WS (só escuta em
 	# 127.0.0.1). /me/avatar precisa de um limite de corpo maior (upload de foto) e vem
