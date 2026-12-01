@@ -31,13 +31,27 @@ pub enum CryptoError {
 /// Seals `plaintext` under the keyring's current data key, authenticating `aad` alongside
 /// it. A fresh random 24-byte nonce is generated for every call.
 pub fn seal(keyring: &Keyring, plaintext: &[u8], aad: &[u8]) -> Sealed {
+    seal_with_version(keyring, keyring.current_version(), plaintext, aad)
+        .expect("current_version always refers to a present key")
+}
+
+/// Seals `plaintext` under a specific data key version (rather than always the keyring's
+/// current one), authenticating `aad` alongside it. A fresh random 24-byte nonce is
+/// generated for every call. Used when a row already has a `key_version` committed (e.g.
+/// one column shared by multiple encrypted fields) and a newly-sealed field must stay
+/// under that same version rather than silently moving to the keyring's current version.
+pub fn seal_with_version(
+    keyring: &Keyring,
+    key_version: i16,
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Result<Sealed, CryptoError> {
     use chacha20poly1305::{aead::Aead, AeadCore, KeyInit, XChaCha20Poly1305, XNonce};
     use rand::rngs::OsRng;
 
-    let key_version = keyring.current_version();
     let key = keyring
         .data_key(key_version)
-        .expect("current_version always refers to a present key");
+        .map_err(|_| CryptoError::UnknownKeyVersion(key_version))?;
 
     let cipher = XChaCha20Poly1305::new(key.into());
     let nonce: XNonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
@@ -52,11 +66,11 @@ pub fn seal(keyring: &Keyring, plaintext: &[u8], aad: &[u8]) -> Sealed {
         )
         .expect("encryption with a valid key/nonce cannot fail");
 
-    Sealed {
+    Ok(Sealed {
         ciphertext,
         nonce: nonce.into(),
         key_version,
-    }
+    })
 }
 
 /// Opens a value previously produced by [`seal`]. `nonce` must be exactly 24 bytes and

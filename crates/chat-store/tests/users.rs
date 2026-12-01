@@ -18,6 +18,24 @@ fn test_keyring() -> Keyring {
     Keyring::from_lookup(move |name| map.get(name).cloned()).expect("keyring should load")
 }
 
+/// Keyring after a "rotation": same `APP_DATA_KEY_V1` as `test_keyring()` (so values sealed
+/// under v1 still open), plus a new `APP_DATA_KEY_V2` (so `current_version() == 2`).
+fn test_keyring_v1_v2() -> Keyring {
+    use base64::Engine;
+
+    let mut map = HashMap::new();
+    map.insert("APP_HMAC_KEY", hex::encode([5u8; 32]));
+    map.insert(
+        "APP_DATA_KEY_V1",
+        base64::engine::general_purpose::STANDARD.encode([9u8; 32]),
+    );
+    map.insert(
+        "APP_DATA_KEY_V2",
+        base64::engine::general_purpose::STANDARD.encode([13u8; 32]),
+    );
+    Keyring::from_lookup(move |name| map.get(name).cloned()).expect("keyring should load")
+}
+
 #[tokio::test]
 async fn create_then_find_by_normalized_email() {
     let Some(pool) = test_pool().await else {
@@ -270,4 +288,77 @@ async fn mfa_secret_roundtrip_and_not_swappable_with_email() {
     )
     .expect_err("email ciphertext must not decrypt as an mfa secret (AAD mismatch)");
     assert_eq!(err, chat_store::crypto::CryptoError::Decrypt);
+}
+
+#[tokio::test]
+async fn set_mfa_secret_does_not_change_the_row_key_version() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+
+    // Create the user while only V1 exists, so the email is sealed (and key_version
+    // recorded) under version 1.
+    let v1_keyring = test_keyring();
+    let created = users::create_user(
+        &pool,
+        &v1_keyring,
+        users::NewUser {
+            username: "grace",
+            email: "grace@example.com",
+            password_hash: None,
+        },
+    )
+    .await
+    .expect("create_user should succeed");
+    assert_eq!(created.key_version, 1);
+
+    // Set the mfa secret using a "post-rotation" keyring that still has V1 (so the old
+    // email can still be opened) but whose current_version() is 2. If set_mfa_secret
+    // resealed under current_version(), it would bump the shared key_version column to 2
+    // even though the email ciphertext is still sealed under V1.
+    let v1_v2_keyring = test_keyring_v1_v2();
+    assert_eq!(v1_v2_keyring.current_version(), 2);
+
+    let secret = b"totp-secret-after-rotation";
+    users::set_mfa_secret(&pool, &v1_v2_keyring, created.id, secret)
+        .await
+        .expect("set_mfa_secret should succeed");
+
+    let key_version: i16 = sqlx::query_scalar("SELECT key_version FROM users WHERE id = $1")
+        .bind(created.id)
+        .fetch_one(&pool)
+        .await
+        .expect("failed to read key_version");
+    assert_eq!(
+        key_version, 1,
+        "key_version must stay pinned to the version the email was sealed under"
+    );
+
+    // The email (sealed under V1) must still decrypt correctly via the post-rotation
+    // keyring, since set_mfa_secret did not move the row to version 2.
+    let found = users::find_by_email(&pool, &v1_v2_keyring, "grace@example.com")
+        .await
+        .expect("find_by_email should succeed")
+        .expect("user should be found");
+    assert_eq!(found.email, "grace@example.com");
+    assert_eq!(found.key_version, 1);
+
+    // The mfa secret (sealed under V1, per the row's pinned key_version) must round-trip
+    // too.
+    let (ciphertext, nonce): (Vec<u8>, Vec<u8>) =
+        sqlx::query_as("SELECT mfa_secret_ciphertext, mfa_secret_nonce FROM users WHERE id = $1")
+            .bind(created.id)
+            .fetch_one(&pool)
+            .await
+            .expect("failed to read raw mfa secret columns");
+
+    let opened = chat_store::crypto::open(
+        &v1_v2_keyring,
+        key_version,
+        &nonce,
+        &ciphertext,
+        &chat_store::crypto::aad_mfa(created.id),
+    )
+    .expect("mfa secret should decrypt under the pinned key_version");
+    assert_eq!(opened, secret);
 }

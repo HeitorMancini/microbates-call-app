@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{map_insert_error, RepoError};
-use crate::crypto::{aad_email, aad_mfa, open, seal, CryptoError};
+use crate::crypto::{aad_email, aad_mfa, open, seal, seal_with_version, CryptoError};
 use crate::keyring::Keyring;
 
 /// Fields required to create a new user. `email` is normalized (trimmed, lowercased)
@@ -133,26 +133,51 @@ pub async fn find_by_email(
     row.map(|row| row.decrypt(keyring)).transpose()
 }
 
-/// Seals `secret` under the keyring's current data key (AAD-bound to the user id and the
-/// `"mfa"` domain, distinct from the email's AAD) and stores it, enabling MFA.
+/// Seals `secret` (AAD-bound to the user id and the `"mfa"` domain, distinct from the
+/// email's AAD) and stores it, enabling MFA.
+///
+/// `key_version` is a single column shared by both the email and the mfa secret, so this
+/// must *not* reseal under `keyring.current_version()`: if the email was sealed under an
+/// older version (e.g. before a rotation) and this used the current version instead, the
+/// row's one `key_version` could no longer describe both fields correctly, and
+/// `find_by_email` would try to open the still-old-version email ciphertext with the
+/// wrong key. Instead, this reads the row's existing `key_version` (locking it within the
+/// same transaction) and seals the mfa secret under that same version, leaving the column
+/// untouched.
 pub async fn set_mfa_secret(
     pool: &PgPool,
     keyring: &Keyring,
     user_id: Uuid,
     secret: &[u8],
 ) -> Result<(), RepoError> {
-    let sealed = seal(keyring, secret, &aad_mfa(user_id));
+    let mut tx = pool.begin().await?;
+
+    let key_version: Option<i16> = sqlx::query_scalar(
+        "SELECT key_version FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(key_version) = key_version else {
+        // No active user with this id; nothing to update (mirrors the prior no-op
+        // behavior of an UPDATE that matches zero rows).
+        return Ok(());
+    };
+
+    let sealed = seal_with_version(keyring, key_version, secret, &aad_mfa(user_id))?;
 
     sqlx::query(
         "UPDATE users SET mfa_secret_ciphertext = $1, mfa_secret_nonce = $2, \
-         mfa_enabled = true, key_version = $3 WHERE id = $4 AND deleted_at IS NULL",
+         mfa_enabled = true WHERE id = $3 AND deleted_at IS NULL",
     )
     .bind(sealed.ciphertext.as_slice())
     .bind(sealed.nonce.as_slice())
-    .bind(sealed.key_version)
     .bind(user_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+
+    tx.commit().await?;
 
     Ok(())
 }
