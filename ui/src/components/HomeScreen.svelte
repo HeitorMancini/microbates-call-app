@@ -130,7 +130,7 @@
             <li>
               <RodaCard
                 {auth} {roda} presence={presence.byRoda[roda.id]}
-                unavailable={presence.unavailable.has(roda.id)} {callAtualId}
+                unavailable={presence.allUnavailable || presence.unavailable.has(roda.id)} {callAtualId}
                 ontrar={(call) => onentrar(roda, call)}
                 onespiar={() => (peekId = roda.id)}
                 onchat={() => { chatRoda = roda; onchat?.(roda); }}

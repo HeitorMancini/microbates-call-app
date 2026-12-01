@@ -173,6 +173,70 @@ describe('AuthStore', () => {
     expect(store.user?.hasAvatar).toBe(true);
   });
 
+  it.each([false, true])('PATCH antigo não altera perfil, erro ou operação da nova sessão (falha=%s)', async (falha) => {
+    const perfis = [
+      { id: 'user-1', username: 'ana', displayName: 'Ana', accentColor: '#ff5c8a', hasAvatar: false },
+      { id: 'user-2', username: 'bia', displayName: 'Bia', accentColor: '#6fa8ff', hasAvatar: false },
+    ];
+    let sessoes = 0;
+    const respostas: ((response: Response) => void)[] = [];
+    const store = new AuthStore(SERVER, async (input, init) => {
+      const path = urlOf(input).slice(BASE.length);
+      if (path === '/auth/login') {
+        sessoes += 1;
+        return jsonRes({ accessToken: makeToken(`s${sessoes}`, nowSeconds() + 900), refreshToken: `r${sessoes}` });
+      }
+      if (path === '/auth/logout') return jsonRes(undefined);
+      if (path === '/me' && methodOf(input, init) === 'GET') return jsonRes(perfis[sessoes - 1]);
+      if (path === '/me' && methodOf(input, init) === 'PATCH') {
+        return new Promise<Response>((resolve) => respostas.push(resolve));
+      }
+      throw new Error(`unexpected request ${path}`);
+    });
+    await store.signIn('ana@exemplo.com', 'qualquer123');
+    const antigo = store.updateProfile({ accentColor: '#ffb547' });
+    await vi.waitFor(() => expect(respostas).toHaveLength(1));
+    await store.signOut();
+    await store.signIn('bia@exemplo.com', 'qualquer123');
+    const novo = store.updateProfile({ accentColor: '#7fe0be' });
+    await vi.waitFor(() => expect(respostas).toHaveLength(2));
+
+    respostas[0](falha ? errRes(400, 'Erro da conta anterior.') : jsonRes({ ...perfis[0], accentColor: '#ffb547' }));
+    expect(await antigo).toBe(false);
+    expect(store.user).toEqual(perfis[1]);
+    expect(store.error).toBeNull();
+    expect(store.busy).toBe(true);
+
+    respostas[1](jsonRes({ ...perfis[1], accentColor: '#7fe0be' }));
+    expect(await novo).toBe(true);
+    expect(store.user?.accentColor).toBe('#7fe0be');
+    expect(store.busy).toBe(false);
+  });
+
+  it('PATCH concluído após logout não restaura o perfil nem bloqueia o próximo login', async () => {
+    const perfil = { id: 'user-1', username: 'ana', displayName: 'Ana', accentColor: null, hasAvatar: false };
+    let responder!: (response: Response) => void;
+    const store = new AuthStore(SERVER, async (input, init) => {
+      const path = urlOf(input).slice(BASE.length);
+      if (path === '/auth/login') return jsonRes({ accessToken: makeToken('s1', nowSeconds() + 900), refreshToken: 'r1' });
+      if (path === '/auth/logout') return jsonRes(undefined);
+      if (path === '/me' && methodOf(input, init) === 'GET') return jsonRes(perfil);
+      if (path === '/me' && methodOf(input, init) === 'PATCH') {
+        return new Promise<Response>((resolve) => { responder = resolve; });
+      }
+      throw new Error(`unexpected request ${path}`);
+    });
+    await store.signIn('ana@exemplo.com', 'qualquer123');
+    const salvando = store.updateProfile({ accentColor: '#ffb547' });
+    await vi.waitFor(() => expect(responder).toBeTypeOf('function'));
+    await store.signOut();
+    expect(store.busy).toBe(false);
+    responder(jsonRes({ ...perfil, accentColor: '#ffb547' }));
+    expect(await salvando).toBe(false);
+    expect(store.user).toBeNull();
+    expect(store.status).toBe('signedOut');
+  });
+
   it('avatarUrl_is_fetched_with_bearer_cached_by_key_and_refetched_when_key_changes', async () => {
     const seenAuth: (string | null)[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

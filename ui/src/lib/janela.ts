@@ -44,7 +44,15 @@ async function tentar(acao: () => Promise<unknown>) {
 }
 
 export const minimizar = () => tentar(async () => (await atual()).minimize());
-export const alternarMaximizar = () => tentar(async () => (await atual()).toggleMaximize());
+export const alternarMaximizar = () => {
+  const numero = pedido;
+  fila = fila.then(async () => {
+    if (numero === pedido && permiteMaximizar) {
+      await tentar(async () => (await atual()).toggleMaximize());
+    }
+  });
+  return fila;
+};
 export const fechar = () => tentar(async () => (await atual()).close());
 
 const INTERATIVO = 'input, button, select, textarea, a, [role="button"], [data-sem-arrasto]';
@@ -71,9 +79,11 @@ const suave = (t: number) => 1 - (1 - t) ** 4;
  */
 let pedido = 0;
 let fila = Promise.resolve();
+let permiteMaximizar = false;
 
 export function animarPara(alvo: Tamanho, opcoes: OpcoesJanela): Promise<void> {
   const numero = ++pedido;
+  permiteMaximizar = opcoes.redimensionavel;
   const executar = async () => {
     if (numero !== pedido) return;
     const passo = async <T>(acao: () => Promise<T>): Promise<T> => {

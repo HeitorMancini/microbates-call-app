@@ -100,6 +100,7 @@ export class AuthStore {
   #refreshing: Promise<string> | null = null;
   #restoreTimer: ReturnType<typeof setTimeout> | null = null;
   #avatarUrls = new SvelteMap<string, string>();
+  #sessionVersion = 0;
 
   constructor(serverUrl: string = DEFAULT_SERVER_URL, fetchImpl: typeof fetch = (...a) => fetch(...a)) {
     this.serverUrl = serverUrl;
@@ -157,6 +158,7 @@ export class AuthStore {
   }
 
   async #authenticate(path: string, body: unknown): Promise<boolean> {
+    this.#sessionVersion += 1;
     this.busy = true;
     this.error = null;
     try {
@@ -196,6 +198,8 @@ export class AuthStore {
   }
 
   #clearSession() {
+    this.#sessionVersion += 1;
+    this.busy = false;
     if (this.#restoreTimer) clearTimeout(this.#restoreTimer);
     this.#restoreTimer = null;
     this.#account = null;
@@ -258,18 +262,23 @@ export class AuthStore {
   }
 
   async updateProfile(patch: { displayName?: string; accentColor?: string | null }): Promise<boolean> {
+    const sessionVersion = this.#sessionVersion;
+    const currentSession = () => sessionVersion === this.#sessionVersion;
     this.busy = true;
     this.error = null;
     try {
       const token = await this.accessToken();
+      if (!currentSession()) return false;
       // Só troca `user` depois do servidor confirmar: um erro deixa o perfil atual intacto.
-      this.user = await this.#req<AccountUser>('/me', { method: 'PATCH', body: patch, token });
+      const user = await this.#req<AccountUser>('/me', { method: 'PATCH', body: patch, token });
+      if (!currentSession()) return false;
+      this.user = user;
       return true;
     } catch (err) {
-      this.error = errorMessage(err);
+      if (currentSession()) this.error = errorMessage(err);
       return false;
     } finally {
-      this.busy = false;
+      if (currentSession()) this.busy = false;
     }
   }
 

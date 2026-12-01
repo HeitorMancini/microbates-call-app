@@ -65,6 +65,51 @@ describe('janela', () => {
     expect(nativo.janela.setResizable).toHaveBeenLastCalledWith(false);
   });
 
+  it('maximização atrasada termina antes da política compacta mais recente', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = await import('./janela');
+      const expandida = api.configuracaoHome('expandida');
+      await api.animarPara(expandida.alvo, expandida.opcoes);
+      let maximizada = false;
+      let liberar!: () => void;
+      nativo.janela.isMaximized.mockImplementation(async () => maximizada);
+      nativo.janela.unmaximize.mockImplementation(async () => { maximizada = false; });
+      nativo.janela.toggleMaximize.mockImplementation(() => new Promise<void>((resolve) => {
+        liberar = () => { maximizada = true; resolve(); };
+      }));
+      const maximizar = api.alternarMaximizar();
+      await vi.waitFor(() => expect(liberar).toBeTypeOf('function'));
+      const compacta = api.configuracaoHome('compacta');
+      const compactar = api.animarPara(compacta.alvo, compacta.opcoes);
+      await vi.advanceTimersByTimeAsync(0);
+      liberar();
+      await Promise.all([maximizar, compactar]);
+      expect(maximizada).toBe(false);
+      expect(nativo.janela.setSize).toHaveBeenLastCalledWith(expect.objectContaining({ width: 400, height: 700 }));
+      expect(nativo.janela.setMinSize).toHaveBeenLastCalledWith(null);
+      expect(nativo.janela.setResizable).toHaveBeenLastCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('descarta maximização enfileirada para formato antigo e recusa maximizar o compacto', async () => {
+    const api = await import('./janela');
+    let liberar!: () => void;
+    nativo.janela.setResizable.mockImplementationOnce(() => new Promise<void>((resolve) => { liberar = resolve; }));
+    const expandida = api.configuracaoHome('expandida');
+    const expandir = api.animarPara(expandida.alvo, expandida.opcoes);
+    await vi.waitFor(() => expect(liberar).toBeTypeOf('function'));
+    const maximizar = api.alternarMaximizar();
+    const compacta = api.configuracaoHome('compacta');
+    const compactar = api.animarPara(compacta.alvo, compacta.opcoes);
+    liberar();
+    await Promise.all([expandir, maximizar, compactar]);
+    await api.alternarMaximizar();
+    expect(nativo.janela.toggleMaximize).not.toHaveBeenCalled();
+  });
+
   it('limita alvo, mínimo e posição à área útil lógica de outro monitor', async () => {
     nativo.monitor = { workArea: { position: { x: 150, y: 75 }, size: { width: 900, height: 750 } } };
     const api = await import('./janela');
@@ -89,7 +134,9 @@ describe('janela', () => {
   });
 
   it('arrasto reage a opções novas sem remontar o elemento', async () => {
-    const { arrastavel } = await import('./janela');
+    const { arrastavel, animarPara, configuracaoHome } = await import('./janela');
+    const expandida = configuracaoHome('expandida');
+    await animarPara(expandida.alvo, expandida.opcoes);
     const no = document.createElement('header');
     const acao = arrastavel(no, { maximizarComDuploClique: true });
     acao.update({ maximizarComDuploClique: false });

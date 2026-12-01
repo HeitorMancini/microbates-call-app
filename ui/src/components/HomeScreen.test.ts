@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMockBackend } from '../lib/mock';
-import { RodaStore, type PresenceStore } from '../lib/rodas.svelte';
+import { PresenceStore, RodaStore } from '../lib/rodas.svelte';
 import type { RodaEvent } from '../lib/types';
 import { RoomStore } from '../lib/room.svelte';
 import { criarAuth, criarCall, criarChat, criarPresenca, criarRoda, jsonRes } from '../test/fabrica';
@@ -10,7 +10,7 @@ import HomeScreen from './HomeScreen.svelte';
 
 afterEach(() => vi.restoreAllMocks());
 
-function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boolean; busy?: boolean; erro?: string } = {}) {
+function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boolean; busy?: boolean; erro?: string; presence?: PresenceStore } = {}) {
   const auth = criarAuth();
   const rodas = new RodaStore('wss://contas.teste', () => Promise.resolve('tok'), { fetchImpl: vi.fn() });
   rodas.rodas = opts.rodas ?? [criarRoda([criarCall('c1', 'Geral')])];
@@ -22,7 +22,7 @@ function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boole
     ];
   }
   const parar = vi.fn();
-  const presence = {
+  const presence = opts.presence ?? {
     byRoda: { 'roda-1': [criarPresenca('c1', [{ id: 'u-1', nome: 'Bia' }])] },
     unavailable: new Set<string>(),
     watchAll: vi.fn(() => parar),
@@ -86,6 +86,29 @@ describe('HomeScreen', () => {
     expect(presence.watchAll).toHaveBeenCalled();
     unmount();
     expect(parar).toHaveBeenCalled();
+  });
+
+  it('primeira falha de presença sai do carregamento e o próximo polling recupera os cartões', async () => {
+    vi.useFakeTimers();
+    try {
+      let falha = true;
+      const presence = new PresenceStore((async () => {
+        if (falha) throw new Error('Rede indisponível.');
+        return { 'roda-1': [] };
+      }) as never, () => false);
+      const h = montar({ presence });
+      expect(screen.getByText('Carregando presença…')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(screen.getByText('Presença indisponível')).toBeInTheDocument();
+      expect(screen.queryByText('Carregando presença…')).not.toBeInTheDocument();
+      falha = false;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(screen.getByText('Ninguém na call')).toBeInTheDocument();
+      expect(screen.queryByText('Presença indisponível')).not.toBeInTheDocument();
+      h.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('mostra o estado vazio sem rodas', () => {
