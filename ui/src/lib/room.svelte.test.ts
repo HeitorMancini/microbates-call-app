@@ -324,3 +324,42 @@ describe('RoomStore', () => {
     expect(store.inRoom).toBe(true);
   });
 });
+
+describe('RoomStore: token de acesso durante a call', () => {
+  it('envia ao backend o token mais novo, só quando muda', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    backend.updateAccessToken = vi.fn().mockResolvedValue(undefined);
+    let token = 'tok-1';
+    const store = new RoomStore(backend, () => Promise.resolve(token));
+    await store.syncAccessToken();
+    await store.syncAccessToken();
+    token = 'tok-2';
+    await store.syncAccessToken();
+    expect(backend.updateAccessToken).toHaveBeenCalledTimes(2);
+    expect(backend.updateAccessToken).toHaveBeenLastCalledWith('tok-2');
+  });
+
+  it('confere o token periodicamente enquanto conectado e para ao sair', async () => {
+    vi.useFakeTimers();
+    try {
+      const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+      backend.updateAccessToken = vi.fn().mockResolvedValue(undefined);
+      let token = 'tok-1';
+      const store = new RoomStore(backend, () => Promise.resolve(token));
+      await store.start();
+      const joining = store.join(roda, call1);
+      await vi.advanceTimersByTimeAsync(10);
+      await joining;
+      token = 'tok-2';
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(backend.updateAccessToken).toHaveBeenCalledWith('tok-2');
+      const calls = vi.mocked(backend.updateAccessToken).mock.calls.length;
+      await store.leave();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(vi.mocked(backend.updateAccessToken).mock.calls.length).toBe(calls);
+      store.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

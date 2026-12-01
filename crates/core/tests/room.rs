@@ -326,6 +326,18 @@ async fn reconnects_after_connection_drop() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn reconnect_uses_latest_access_token() {
+    let mut h = harness();
+    h.room.join(params()).await.unwrap();
+    h.room.update_access_token("fresh".into()).await.unwrap();
+
+    h.transport.drop_connection("network down").await;
+    h.wait_state(RoomStatus::Reconnecting).await;
+    h.wait_state(RoomStatus::Connected).await;
+    assert_eq!(h.tokens.last_access_token().as_deref(), Some("fresh"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn reconnect_uses_exponential_backoff() {
     let mut h = harness();
     h.room.join(params()).await.unwrap();

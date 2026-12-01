@@ -215,6 +215,8 @@ export function createMockBackend(options: MockOptions = {}): Backend & { readon
       if (autoSpeak && speakTickMs > 0) speakTimer = setInterval(tickSpeaking, speakTickMs);
     },
 
+    async updateAccessToken() {},
+
     async leaveRoom() {
       stopTimers();
       connected = false;

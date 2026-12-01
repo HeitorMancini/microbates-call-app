@@ -208,6 +208,8 @@ export interface Backend {
   readonly kind: 'tauri' | 'mock' | 'web';
   joinRoom(params: JoinParams): Promise<void>;
   leaveRoom(): Promise<void>;
+  /** Entrega o access token renovado ao backend nativo (reconexão/visualizador); no-op no web/mock. */
+  updateAccessToken(accessToken: string): Promise<void>;
   setMuted(muted: boolean): Promise<void>;
   setDeafened(deafened: boolean): Promise<void>;
   listAudioDevices(): Promise<AudioDevices>;

@@ -107,6 +107,14 @@ async fn join_room(
 }
 
 #[tauri::command]
+async fn update_access_token(
+    svc: State<'_, RoomService>,
+    access_token: String,
+) -> Result<(), RoomError> {
+    svc.update_access_token(&access_token).await
+}
+
+#[tauri::command]
 async fn leave_room(svc: State<'_, RoomService>) -> Result<(), RoomError> {
     svc.leave_room().await
 }
@@ -243,6 +251,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             join_room,
+            update_access_token,
             leave_room,
             set_muted,
             set_deafened,

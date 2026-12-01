@@ -180,6 +180,26 @@ impl RoomService {
         Ok(())
     }
 
+    /// Atualiza o token de acesso da conta (renovado pela UI) para reconexões e para o
+    /// visualizador de vídeo; ignorado quando não há sala.
+    pub async fn update_access_token(&self, access_token: &str) -> Result<(), RoomError> {
+        let access_token = access_token.trim();
+        if access_token.is_empty() {
+            return Err(RoomError::EmptyField("token de acesso"));
+        }
+        {
+            let mut joined = self.joined.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(params) = joined.as_mut() else {
+                return Ok(());
+            };
+            params.access_token = access_token.to_owned();
+        }
+        Ok(self
+            .controller
+            .update_access_token(access_token.to_owned())
+            .await?)
+    }
+
     pub async fn leave_room(&self) -> Result<(), RoomError> {
         self.joined
             .lock()
@@ -392,6 +412,14 @@ mod tests {
             .unwrap();
         f.rec.take_when(connected).await;
         f
+    }
+
+    #[tokio::test]
+    async fn update_access_token_refreshes_joined_params() {
+        let f = joined().await;
+        f.svc.update_access_token(" fresh ").await.unwrap();
+        assert_eq!(f.svc.joined().unwrap().access_token, "fresh");
+        assert!(f.svc.update_access_token("  ").await.is_err());
     }
 
     #[tokio::test]

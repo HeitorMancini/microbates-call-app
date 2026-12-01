@@ -16,6 +16,8 @@ import type {
 import { DEFAULT_SERVER_URL } from './types';
 
 const AUDIO_KEY = 'sheeshcord:audio';
+/** Intervalo (ms) para conferir o access token durante a call; menor que a folga de renovação. */
+const TOKEN_SYNC_MS = 30_000;
 
 interface SavedAudio {
   noiseSuppression?: boolean;
@@ -84,6 +86,8 @@ export class RoomStore {
   readonly backend: Backend;
   #unlisten: Unlisten[] = [];
   #ready: Promise<void> | null = null;
+  #tokenTimer: ReturnType<typeof setInterval> | null = null;
+  #lastSentToken: string | null = null;
   /** Provedor do access token da conta logada (`AuthStore.accessToken`), injetado para
    * manter este store testável sem depender de `AuthStore`. */
   #getAccessToken: () => Promise<string>;
@@ -103,9 +107,11 @@ export class RoomStore {
           if (s.status === 'error') this.error = s.error ?? 'A conexão com a sala falhou.';
           if (s.status === 'connected' && was !== 'connected') {
             this.error = null;
+            this.#startTokenSync();
             this.announce(was === 'reconnecting' ? 'Conexão restabelecida.' : `Você entrou na sala ${this.roomName}.`);
           }
           if (s.status === 'reconnecting') this.announce('Conexão instável, reconectando…');
+          if (s.status === 'disconnected' || s.status === 'error') this.#stopTokenSync();
           if (s.status === 'disconnected') {
             this.deafened = false;
             this.participants = [];
@@ -125,9 +131,36 @@ export class RoomStore {
   }
 
   stop() {
+    this.#stopTokenSync();
     this.#unlisten.forEach((u) => u());
     this.#unlisten = [];
     this.#ready = null;
+  }
+
+  /** O access token vive 15 min e o backend nativo o reutiliza em reconexões e no
+   * visualizador de tela: enquanto há call, mantém o backend com o token mais novo. */
+  #startTokenSync() {
+    if (this.#tokenTimer) return;
+    this.#lastSentToken = null;
+    this.#tokenTimer = setInterval(() => void this.syncAccessToken(), TOKEN_SYNC_MS);
+  }
+
+  #stopTokenSync() {
+    if (this.#tokenTimer) clearInterval(this.#tokenTimer);
+    this.#tokenTimer = null;
+    this.#lastSentToken = null;
+  }
+
+  /** Pega o token vigente (renovando se perto de expirar) e o envia ao backend se mudou. */
+  async syncAccessToken(): Promise<void> {
+    try {
+      const token = await this.#getAccessToken();
+      if (token === this.#lastSentToken) return;
+      await this.backend.updateAccessToken(token);
+      this.#lastSentToken = token;
+    } catch {
+      // Sem sessão ou rede: a próxima rodada tenta de novo.
+    }
   }
 
   announce(message: string) {

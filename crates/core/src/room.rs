@@ -66,6 +66,7 @@ type Reply = oneshot::Sender<CoreResult<()>>;
 enum Command {
     Join(JoinParams, Reply),
     Leave(Reply),
+    UpdateAccessToken(String),
     SetMuted(bool, Reply),
     SetDeafened(bool, Reply),
     StartScreenShare(String, ScreenPreset, bool, Reply),
@@ -127,6 +128,15 @@ impl RoomController {
 
     pub async fn leave(&self) -> CoreResult<()> {
         self.request(Command::Leave).await
+    }
+
+    /// Replaces the account access token used for later token fetches (reconnects). The
+    /// UI calls this whenever it refreshes the short-lived access JWT during a call.
+    pub async fn update_access_token(&self, access_token: String) -> CoreResult<()> {
+        self.commands
+            .send(Command::UpdateAccessToken(access_token))
+            .await
+            .map_err(|_| CoreError::Closed)
     }
 
     pub async fn set_muted(&self, muted: bool) -> CoreResult<()> {
@@ -251,6 +261,11 @@ impl Actor {
             Command::Leave(reply) => {
                 self.leave().await;
                 let _ = reply.send(Ok(()));
+            }
+            Command::UpdateAccessToken(token) => {
+                if let Some(params) = self.params.as_mut() {
+                    params.access_token = token;
+                }
             }
             Command::SetMuted(muted, reply) => {
                 self.muted = muted;

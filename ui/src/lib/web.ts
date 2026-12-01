@@ -133,6 +133,7 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
         throw err;
       }
     },
+    async updateAccessToken() {},
     async leaveRoom() {
       const current = room;
       room = undefined;

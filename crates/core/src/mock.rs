@@ -21,6 +21,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct TokenState {
     error: Option<String>,
     calls: u32,
+    last_access_token: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -37,6 +38,11 @@ impl MockTokenProvider {
     pub fn calls(&self) -> u32 {
         lock(&self.state).calls
     }
+
+    /// The access token carried by the most recent `fetch_token` request.
+    pub fn last_access_token(&self) -> Option<String> {
+        lock(&self.state).last_access_token.clone()
+    }
 }
 
 #[async_trait]
@@ -45,6 +51,7 @@ impl TokenProvider for MockTokenProvider {
         let (room, access_token) = (&params.room, &params.access_token);
         let mut state = lock(&self.state);
         state.calls += 1;
+        state.last_access_token = Some(access_token.clone());
         if let Some(err) = &state.error {
             return Err(err.clone().into());
         }
