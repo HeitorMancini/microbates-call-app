@@ -44,10 +44,16 @@ impl fmt::Debug for Keyring {
     }
 }
 
+/// Upper bound (inclusive) for probing `APP_DATA_KEY_V<n>` past the first gap, so a
+/// higher version set behind a missing lower one is reported as an error rather than
+/// silently ignored (see `from_lookup`).
+const MAX_PROBED_VERSION: i16 = 32;
+
 impl Keyring {
     /// Builds a `Keyring` from an arbitrary key-value lookup function, probing
     /// `APP_DATA_KEY_V1`, `APP_DATA_KEY_V2`, ... until the first missing version.
-    /// `APP_HMAC_KEY` and `APP_DATA_KEY_V1` are required.
+    /// `APP_HMAC_KEY` and `APP_DATA_KEY_V1` are required. A later version set past a gap
+    /// (e.g. `V1` and `V3` but not `V2`) is a configuration error, not silently ignored.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Keyring, KeyringError> {
         let hmac_raw = lookup("APP_HMAC_KEY").ok_or(KeyringError::Missing("APP_HMAC_KEY"))?;
         let hmac_key = decode_key("APP_HMAC_KEY", &hmac_raw)?;
@@ -63,6 +69,18 @@ impl Keyring {
 
         if !data_keys.contains_key(&1) {
             return Err(KeyringError::Missing("APP_DATA_KEY_V1"));
+        }
+
+        // `version` is the first missing version found by the contiguous scan above.
+        // Keep probing past it: if any higher version is actually set, the gap is a
+        // configuration error rather than a silently truncated version list.
+        for probe in version..=MAX_PROBED_VERSION {
+            if lookup(&format!("APP_DATA_KEY_V{probe}")).is_some() {
+                return Err(KeyringError::Invalid {
+                    name: format!("APP_DATA_KEY_V{version}"),
+                    reason: format!("gap in key versions (APP_DATA_KEY_V{version} is not set)"),
+                });
+            }
         }
 
         Ok(Keyring {
@@ -226,6 +244,24 @@ mod tests {
     }
 
     #[test]
+    fn gap_in_versions_is_an_error() {
+        let mut map = HashMap::new();
+        map.insert("APP_HMAC_KEY", hex::encode([1u8; 32]));
+        map.insert("APP_DATA_KEY_V1", b64(&[1u8; 32]));
+        map.insert("APP_DATA_KEY_V3", b64(&[3u8; 32]));
+
+        let err = Keyring::from_lookup(lookup_from(map)).unwrap_err();
+
+        match err {
+            KeyringError::Invalid { name, reason } => {
+                assert_eq!(name, "APP_DATA_KEY_V2");
+                assert!(reason.contains("APP_DATA_KEY_V2"));
+            }
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn blind_index_ignores_case_and_whitespace() {
         let mut map = HashMap::new();
         map.insert("APP_HMAC_KEY", hex::encode([3u8; 32]));
@@ -256,8 +292,7 @@ mod tests {
         let debug_output = format!("{keyring:?}");
 
         assert!(debug_output.contains("<redacted>"));
-        assert!(debug_output.contains('1'));
-        assert!(debug_output.contains('2'));
+        assert!(debug_output.contains("data_key_versions: [1, 2]"));
         assert!(!debug_output.contains(&hex::encode(hmac_bytes)));
         assert!(!debug_output.contains(&b64(&data_bytes)));
     }
