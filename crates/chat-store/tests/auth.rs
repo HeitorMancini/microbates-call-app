@@ -28,6 +28,35 @@ fn hash_and_verify_roundtrip() {
 }
 
 #[tokio::test]
+async fn user_debug_redacts_password_hash() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let keyring = test_keyring();
+
+    let hash = auth::hash_password("super-secret-password1");
+    let user = users::create_user(
+        &pool,
+        &keyring,
+        users::NewUser {
+            username: "heidi",
+            email: "heidi@example.com",
+            password_hash: Some(&hash),
+        },
+    )
+    .await
+    .expect("create_user should succeed");
+
+    let debug_output = format!("{user:?}");
+
+    assert!(
+        !debug_output.contains(&hash),
+        "Debug output must not contain the full password hash: {debug_output}"
+    );
+    assert!(debug_output.contains("<redacted>"));
+}
+
+#[tokio::test]
 async fn register_then_login() {
     let Some(pool) = test_pool().await else {
         return;

@@ -1,5 +1,7 @@
 //! User repository: encrypted email + blind index lookups over the `users` table.
 
+use std::fmt;
+
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -20,7 +22,10 @@ pub struct NewUser<'a> {
 /// `password_hash` is stored as plaintext (an Argon2id PHC string, not itself secret
 /// material in the same sense as an encryption key) and is `None` for OAuth-only
 /// accounts, so it is carried through unchanged rather than sealed/opened like `email`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Its `Debug` impl is hand-written (rather than derived) so that `password_hash` is
+/// never printed in full -- only whether it is present -- since the derived impl would
+/// otherwise leak the Argon2id PHC string (salt + hash) into logs via `{:?}`.
+#[derive(Clone, PartialEq, Eq)]
 pub struct User {
     pub id: Uuid,
     pub username: String,
@@ -30,6 +35,24 @@ pub struct User {
     pub mfa_enabled: bool,
     pub key_version: i16,
     pub password_hash: Option<String>,
+}
+
+impl fmt::Debug for User {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("User")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("email", &self.email)
+            .field("status", &self.status)
+            .field("role", &self.role)
+            .field("mfa_enabled", &self.mfa_enabled)
+            .field("key_version", &self.key_version)
+            .field(
+                "password_hash",
+                &self.password_hash.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 /// Raw row shape as stored, before the email is decrypted.
