@@ -37,6 +37,24 @@ O app salva localmente, no seu computador, o último nome e a última senha usad
 - **Captura de tela:** somente quando você aciona o compartilhamento.
 - **Internet:** para se conectar ao servidor da chamada.
 
+## Contas e chat de texto (em desenvolvimento)
+
+O μChat está ganhando contas (e-mail/usuário/senha) e um chat de texto por roda, ainda não
+publicados. Quando essa parte entrar no ar:
+
+- O **e-mail**, o **conteúdo das mensagens** e o **segredo de MFA** (segundo fator) ficam
+  gravados **criptografados em repouso** no banco do servidor (XChaCha20-Poly1305), e não em
+  texto puro.
+- Isso é criptografia **na aplicação do servidor**, não **de ponta a ponta**: quem opera o
+  servidor guarda as chaves de criptografia e, portanto, é tecnicamente capaz de decifrar
+  esses dados (por exemplo, para suporte, investigar abuso ou cumprir uma ordem judicial).
+  Participantes de uma conversa não têm uma forma adicional de verificar que só eles podem
+  ler o conteúdo.
+- As senhas de conta serão protegidas por hash (não criptografia reversível) e nunca podem
+  ser recuperadas pelo operador, mesmo com acesso ao banco.
+- O e-mail é buscável (por exemplo, para login ou convites) por um índice derivado dele por
+  HMAC, sem guardar o e-mail em claro nem em outra tabela.
+
 ## Crianças
 
 O μChat não é direcionado a menores de 13 anos e não coleta intencionalmente dados de crianças.
@@ -87,6 +105,23 @@ The app stores locally, on your computer, the last name and password you used, t
 - **Microphone:** to transmit your voice in the call.
 - **Screen capture:** only when you start screen sharing.
 - **Internet:** to connect to the call server.
+
+## Accounts and text chat (in development)
+
+μChat is gaining accounts (email/username/password) and a per-roda text chat, not yet
+released. Once that ships:
+
+- Your **email**, **message content** and **MFA secret** (second factor) are stored
+  **encrypted at rest** in the server's database (XChaCha20-Poly1305), not in plain text.
+- This is **server-side application-layer encryption**, not **end-to-end encryption**:
+  whoever operates the server holds the encryption keys and is therefore technically able
+  to decrypt this data (for example, for support, abuse investigation, or to comply with a
+  court order). Participants in a conversation have no additional way to verify that only
+  they can read its content.
+- Account passwords will be protected with a hash (not reversible encryption) and can never
+  be recovered by the operator, even with database access.
+- Email is searchable (e.g. for login or invites) via an HMAC-derived index, without
+  storing the email in plain text in any additional table.
 
 ## Children
 
