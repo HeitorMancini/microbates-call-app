@@ -28,6 +28,12 @@ use crate::AppState;
 /// clients still send.
 const ACCOUNT_REQUIRED_MESSAGE: &str = "Entre com sua conta (atualize o app).";
 
+/// Shown when the caller has a valid account but isn't a member of the roda that owns
+/// this call. Surfaced verbatim by the client (`media::TokenError::NotMember`), so it
+/// must be Portuguese like every other user-facing message, unlike the generic English
+/// `"not a member"`/`"proibido"` used internally elsewhere in this crate.
+const NOT_MEMBER_MESSAGE: &str = "Você não faz parte desta roda.";
+
 /// Max JSON body accepted by `/token`: a room uuid plus a boolean, nowhere near axum's
 /// default 2 MiB `Json` cap.
 const TOKEN_BODY_LIMIT_BYTES: usize = 4 * 1024;
@@ -152,7 +158,7 @@ async fn issue_token(
 
     match rodas::get_member_role(&state.pool, call.roda_id, user.user_id).await {
         Ok(Some(_)) => {}
-        Ok(None) => return error(StatusCode::FORBIDDEN, "not a member"),
+        Ok(None) => return error(StatusCode::FORBIDDEN, NOT_MEMBER_MESSAGE),
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
 

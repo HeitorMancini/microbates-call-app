@@ -111,7 +111,7 @@ REST API em vez de assumir que viu tudo).
 `401 {"error":"Entre com sua conta (atualize o app)."}` em vez do `401` genérico de
 `/me`/`/rodas`. Body `{room: <uuid da call>, viewer?: bool}` -> `200 {token, url}`
 (JWT LiveKit HS256 + URL do servidor LiveKit). `room` é `call.id` (não um nome livre);
-a sala LiveKit real é `call-{call.id}`. `403 {"error":"not a member"}` se o chamador
+a sala LiveKit real é `call-{call.id}`. `403 {"error":"Você não faz parte desta roda."}` se o chamador
 tem conta válida mas não é membro da roda dona da chamada; `404` chamada/roda
 inexistente ou excluída. O `name` claim do JWT vem do `display_name` da conta (não é
 escolhido pelo cliente); a identity é `<user_id>` para join normal ou
