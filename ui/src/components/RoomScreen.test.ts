@@ -154,7 +154,18 @@ describe('RoomScreen', () => {
   it('mostra o selo de não lidas no botão do chat fechado', async () => {
     const { rodas } = await setup();
     rodas.setUnread('roda-1', 3);
-    expect(await screen.findByLabelText('3 mensagens não lidas')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Abrir chat de texto, 3 mensagens não lidas' })).toBeInTheDocument();
+  });
+
+  it('Esc_closes_chat_even_when_focus_is_on_the_chat_button', async () => {
+    const { user } = await setup();
+    const botao = screen.getByRole('button', { name: 'Abrir chat de texto' });
+    await user.click(botao);
+    botao.focus();
+    expect(botao).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('region', { name: 'Chat de texto' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Abrir chat de texto' })).toHaveFocus();
   });
 
   it('chamadas novas do dono aparecem no seletor da roda ao vivo', async () => {

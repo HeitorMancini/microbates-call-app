@@ -69,6 +69,16 @@ describe('SeletorSala', () => {
     expect(screen.queryByRole('menuitem', { name: /Remover/ })).toBeNull();
   });
 
+  it('add_call_input_gets_focus_and_form_is_outside_the_menu_role', async () => {
+    const user = userEvent.setup();
+    render(SeletorSala, { ...base, podeGerenciar: true, onadicionar: vi.fn() });
+    await user.click(screen.getByRole('button', { name: 'Call 1' }));
+    await user.click(screen.getByRole('menuitem', { name: /Adicionar call/ }));
+    const campo = screen.getByLabelText('Nome da nova call');
+    expect(campo).toHaveFocus();
+    expect(screen.getByRole('menu')).not.toContainElement(campo);
+  });
+
   it('remover pede confirmação antes de chamar onremover', async () => {
     const user = userEvent.setup();
     const onremover = vi.fn();

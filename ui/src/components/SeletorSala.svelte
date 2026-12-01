@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { validateCallName } from '../lib/validation';
   import type { Call } from '../lib/types';
   import Icon from './Icon.svelte';
@@ -35,6 +36,14 @@
   let novoNome = $state('');
   let erroNome = $state<string | null>(null);
   let removendoId = $state<string | null>(null);
+
+  let campoNome: HTMLInputElement | undefined = $state();
+
+  async function comecarAdicionar() {
+    adicionando = true;
+    await tick();
+    campoNome?.focus();
+  }
 
   function abrir() {
     if (ocupado) return;
@@ -110,7 +119,8 @@
     <Icon name="chevron-down" size={22} />
   </button>
   {#if aberto}
-    <div class="menu" role="menu">
+    <div class="menu">
+      <div role="menu" aria-label="Calls da roda">
       {#each calls as call (call.id)}
         <div class="item">
           <button
@@ -136,11 +146,14 @@
           {/if}
         </div>
       {/each}
+      {#if podeGerenciar && !adicionando}
+        <button type="button" role="menuitem" class="adicionar" onclick={comecarAdicionar}> + Adicionar call </button>
+      {/if}
+      </div>
       {#if erro}
         <p class="erro" role="alert">{erro}</p>
       {/if}
-      {#if podeGerenciar}
-        {#if adicionando}
+      {#if podeGerenciar && adicionando}
           <form class="novo" onsubmit={adicionar}>
             <input
               class="campo"
@@ -150,17 +163,13 @@
               aria-label="Nome da nova call"
               aria-invalid={erroNome ? 'true' : undefined}
               bind:value={novoNome}
+              bind:this={campoNome}
             />
             <button type="submit" class="botao botao-primario">Adicionar</button>
             {#if erroNome}
               <p class="erro" role="alert">{erroNome}</p>
             {/if}
           </form>
-        {:else}
-          <button type="button" role="menuitem" class="adicionar" onclick={() => (adicionando = true)}>
-            + Adicionar call
-          </button>
-        {/if}
       {/if}
     </div>
   {/if}

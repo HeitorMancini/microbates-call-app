@@ -156,6 +156,33 @@ describe('ChatStore', () => {
     expect(chat.chatOf('roda-1').messages).toMatchObject([{ id: '1', content: 'A!', editedAt: '2026-01-01T11:00:00Z' }]);
   });
 
+  it('resync_drops_server_side_deleted_messages_but_keeps_local_pending', async () => {
+    let pagina = [msg('3', 'c'), msg('2', 'b'), msg('1', 'a')];
+    const { chat } = montar((_url, init) => {
+      if (init?.method === 'POST') return new Promise<Response>(() => {});
+      return jsonRes(pagina);
+    });
+    await chat.load('roda-1');
+    void chat.send('roda-1', 'pendente');
+    pagina = [msg('3', 'c'), msg('1', 'a')];
+    chat.applyEvent(evento({ type: 'resync' }));
+    await vi.waitFor(() =>
+      expect(chat.chatOf('roda-1').messages.map((m) => m.content)).toEqual(['a', 'c', 'pendente']),
+    );
+  });
+
+  it('identical_pending_message_is_not_swapped_by_another_echo_with_same_content', async () => {
+    const { chat } = montar((_url, init) =>
+      init?.method === 'POST' ? new Promise<Response>(() => {}) : jsonRes([]),
+    );
+    await chat.load('roda-1');
+    void chat.send('roda-1', 'oi');
+    chat.applyEvent(msgEvt('7', 'oi', 'u-eu'));
+    const mensagens = chat.chatOf('roda-1').messages;
+    expect(mensagens.filter((m) => m.status === 'pending')).toHaveLength(1);
+    expect(mensagens.some((m) => m.id === '7')).toBe(true);
+  });
+
   it('Resync_refetches_loaded_chats', async () => {
     const { chat, chamadas } = montar(() => jsonRes([]));
     await chat.load('roda-1');

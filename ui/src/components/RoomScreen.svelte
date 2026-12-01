@@ -79,6 +79,11 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && chatAberto && !e.defaultPrevented) {
+      e.preventDefault();
+      fecharChat();
+      return;
+    }
     if (!(e.ctrlKey && e.shiftKey)) return;
     const key = e.key.toLowerCase();
     if (key === 'm') {
@@ -162,7 +167,11 @@
       class="chat"
       class:ativo={chatAberto}
       bind:this={botaoChat}
-      aria-label={chatAberto ? 'Fechar chat de texto' : 'Abrir chat de texto'}
+      aria-label={chatAberto
+        ? 'Fechar chat de texto'
+        : naoLidas > 0
+          ? `Abrir chat de texto, ${naoLidas} mensagens não lidas`
+          : 'Abrir chat de texto'}
       aria-expanded={chatAberto}
       aria-keyshortcuts="Control+Shift+C"
       title="Chat de texto · Ctrl+Shift+C"
@@ -170,7 +179,7 @@
     >
       <Icon name="chat" size={34} />
       {#if naoLidas > 0 && !chatAberto}
-        <span class="selo-chat" aria-label="{naoLidas} mensagens não lidas">{naoLidas > 99 ? '99+' : naoLidas}</span>
+        <span class="selo-chat" aria-hidden="true">{naoLidas > 99 ? '99+' : naoLidas}</span>
       {/if}
     </button>
   </footer>

@@ -87,12 +87,19 @@ export class ChatStore {
     this.chats = { ...this.chats, [rodaId]: { ...this.chatOf(rodaId), ...patch } };
   }
 
-  /** Mescla mensagens confirmadas sem duplicar por id; as locais continuam no fim. */
-  #merge(rodaId: string, incoming: ChatMessage[]) {
+  /** Mescla mensagens confirmadas sem duplicar por id; as locais continuam no fim.
+   * Com `substituir`, a página do servidor é a verdade para o trecho que ela cobre. */
+  #merge(rodaId: string, incoming: ChatMessage[], substituir = false) {
     const atual = this.chatOf(rodaId).messages;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local e descartável
     const confirmadas = new Map<string, ChatMessage>();
-    for (const m of atual) if (!ehLocal(m)) confirmadas.set(m.id, m);
+    const ids = new Set(incoming.map((m) => m.id)); // eslint-disable-line svelte/prefer-svelte-reactivity
+    const maisAntiga = incoming[0];
+    for (const m of atual) {
+      if (ehLocal(m)) continue;
+      const sumiu = substituir && !ids.has(m.id) && (!maisAntiga || porData(m, maisAntiga) >= 0);
+      if (!sumiu) confirmadas.set(m.id, m);
+    }
     for (const m of incoming) confirmadas.set(m.id, m);
     const locais = atual.filter(ehLocal);
     this.#patch(rodaId, { messages: [...[...confirmadas.values()].sort(porData), ...locais] });
@@ -112,7 +119,7 @@ export class ChatStore {
     try {
       const lista = await this.#api<ChatMessage[]>(`/rodas/${rodaId}/messages?limit=${PAGINA}`);
       const cronologica = lista.filter((m) => m.content !== null).reverse();
-      this.#merge(rodaId, cronologica);
+      this.#merge(rodaId, cronologica, true);
       this.#patch(rodaId, { loaded: true, hasMore: lista.length >= PAGINA });
     } catch (err) {
       if (!this.#aoPerder(rodaId, err)) this.#patch(rodaId, { error: errorMessageFrom(err) });
@@ -221,11 +228,7 @@ export class ChatStore {
       case 'message': {
         const chat = this.chats[event.rodaId];
         if (chat?.loaded) {
-          if (event.senderId === this.#self()?.id) {
-            // Eco do próprio envio que chegou antes da resposta do POST: troca o pendente.
-            const pendente = chat.messages.find((m) => m.status === 'pending' && m.content === event.content);
-            if (pendente) this.#trocarLocal(event.rodaId, pendente.id, null);
-          }
+          // O eco do próprio envio entra por id; o pendente só sai quando o POST responde.
           this.#merge(event.rodaId, [
             {
               id: event.id,
