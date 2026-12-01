@@ -15,13 +15,15 @@ path = "src/lib.rs"
 unused_dependencies = "allow"
 
 [dependencies]
+argon2 = "0.5"
 base64 = "0.22"
 chacha20poly1305 = "0.10"
 hex = "0.4"
 hmac = "0.12"
 rand = "0.8"
 sha2 = "0.10"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "migrate", "macros"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "migrate", "macros", "ipnetwork"] }
+subtle = "2"
 thiserror = { workspace = true }
 time = "0.3"
 tokio = { workspace = true }

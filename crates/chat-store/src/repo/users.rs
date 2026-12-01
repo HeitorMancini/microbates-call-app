@@ -16,6 +16,10 @@ pub struct NewUser<'a> {
 }
 
 /// A user row with its email decrypted back to plaintext.
+///
+/// `password_hash` is stored as plaintext (an Argon2id PHC string, not itself secret
+/// material in the same sense as an encryption key) and is `None` for OAuth-only
+/// accounts, so it is carried through unchanged rather than sealed/opened like `email`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct User {
     pub id: Uuid,
@@ -25,6 +29,7 @@ pub struct User {
     pub role: String,
     pub mfa_enabled: bool,
     pub key_version: i16,
+    pub password_hash: Option<String>,
 }
 
 /// Raw row shape as stored, before the email is decrypted.
@@ -38,6 +43,7 @@ struct UserRow {
     status: String,
     role: String,
     mfa_enabled: bool,
+    password_hash: Option<String>,
 }
 
 impl UserRow {
@@ -59,6 +65,7 @@ impl UserRow {
             role: self.role,
             mfa_enabled: self.mfa_enabled,
             key_version: self.key_version,
+            password_hash: self.password_hash,
         })
     }
 }
@@ -109,6 +116,7 @@ pub async fn create_user(
         role: "user".to_string(),
         mfa_enabled: false,
         key_version: sealed.key_version,
+        password_hash: u.password_hash.map(|p| p.to_string()),
     })
 }
 
@@ -124,7 +132,7 @@ pub async fn find_by_email(
 
     let row = sqlx::query_as::<_, UserRow>(
         "SELECT id, username, email_ciphertext, email_nonce, key_version, status, role, \
-         mfa_enabled FROM users WHERE email_hmac = $1 AND deleted_at IS NULL",
+         mfa_enabled, password_hash FROM users WHERE email_hmac = $1 AND deleted_at IS NULL",
     )
     .bind(email_hmac.as_slice())
     .fetch_optional(pool)

@@ -8,7 +8,9 @@
 /// Postgres pool (production or a per-test schema) to bring the database up to date.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+pub mod auth;
 pub mod crypto;
 pub mod keyring;
 pub mod repo;
 pub mod rotate;
+pub mod sessions;
