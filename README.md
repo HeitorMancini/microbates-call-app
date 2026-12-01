@@ -84,7 +84,10 @@ $env:LIVEKIT_API_KEY = "devkey"; $env:LIVEKIT_API_SECRET = "devsecretdevsecretde
 $env:LIVEKIT_URL = "ws://127.0.0.1:7880"
 $env:DATABASE_URL = "postgres://postgres@localhost:5432/postgres"
 $env:JWT_SECRET = "dev-jwt-secret-com-pelo-menos-32-bytes"
-$env:APP_HMAC_KEY = "dev"; $env:APP_DATA_KEY_V1 = "dev"   # veja crates/chat-store/README.md para o formato real
+# Exemplos de DEV (64 hex chars = 32 bytes) só para rodar local; gere os seus com
+# `openssl rand -hex 32` e NUNCA reuse estes em produção — veja crates/chat-store/README.md
+$env:APP_HMAC_KEY = "7c784e0d5425e73cf4469d373f0e956b62244bf0027bb00a3adf2b2f92289a96"
+$env:APP_DATA_KEY_V1 = "8bbf1730235ff25aacd6ae7a27f36512125b3634b8974730db18c879b15a65bb"
 cargo run -p server   # http://127.0.0.1:7890
 ```
 

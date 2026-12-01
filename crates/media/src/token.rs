@@ -42,13 +42,13 @@ pub enum TokenError {
     /// Valid account, but not a member of the roda that owns this call.
     #[error("{0}")]
     NotMember(String),
-    #[error("token-server inacessível em {endpoint}: {source}")]
+    #[error("servidor inacessível em {endpoint}: {source}")]
     Unreachable {
         endpoint: String,
         #[source]
         source: reqwest::Error,
     },
-    #[error("token-server respondeu {status}: {body}")]
+    #[error("servidor respondeu {status}: {body}")]
     Unexpected {
         status: reqwest::StatusCode,
         body: String,

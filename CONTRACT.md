@@ -4,7 +4,7 @@ App de voz + compartilhamento de tela + chat de texto para rodas de amigos, serv
 LiveKit em `https://live.microbates.com` (Oracle Cloud). Tauri 2 + Svelte 5 (UI) + núcleo
 Rust; mídia nativa (SDK Rust do LiveKit). O servidor HTTP (`crates/server`) é um servidor
 de contas: cadastro/login, rodas (grupos), convites, chamadas de voz, mensagens e
-presença — não existe mais um "token-server" de senha única.
+presença — não existe mais um servidor de senha única por sala.
 
 ## Servidor de contas (HTTP, Axum; porta padrão `8080`, ver `Config`)
 

@@ -32,7 +32,7 @@ use crate::hwenc::{self, HwConfig, HwProbe, HwScreenEncoder};
 use crate::speech::SpeechDetector;
 
 /// Identity prefix of the WebView's subscribe-only video client (must match the
-/// token-server's `VIEWER_IDENTITY_PREFIX`); never shown in the roster.
+/// server's `VIEWER_IDENTITY_PREFIX`); never shown in the roster.
 pub const VIEWER_IDENTITY_PREFIX: &str = "viewer~";
 
 /// Encoder settings for the screen-share track.

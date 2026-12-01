@@ -54,7 +54,7 @@ fn hardware_encoder_enabled(value: Option<&str>) -> bool {
     })
 }
 
-/// Monta as dependências reais (LiveKit + token-server HTTP) com fontes de mídia reais
+/// Monta as dependências reais (LiveKit + servidor HTTP) com fontes de mídia reais
 /// ou sintéticas.
 pub fn media_dependencies(hub: &MediaHub, fake: bool) -> Dependencies {
     let (audio, screen): (Arc<dyn AudioSource>, Arc<dyn ScreenCapture>) = if fake {

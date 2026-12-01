@@ -6,7 +6,7 @@ use thiserror::Error;
 
 pub const MAX_FIELD_LEN: usize = 64;
 
-/// How long a `/token` grant remains valid, matching the old `token-server`'s
+/// How long a `/token` grant remains valid, matching the old server's
 /// `DEFAULT_TOKEN_TTL`.
 pub const TOKEN_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -109,8 +109,8 @@ pub fn build_claims_for(
 }
 
 /// Builds claims for an account-based `/token` grant: identity is the caller's `user_id`
-/// (or `viewer~<user_id>` for the subscribe-only viewer, keeping the `token-server`
-/// convention `crates/media` still relies on to hide it from the roster), and `name` is
+/// (or `viewer~<user_id>` for the subscribe-only viewer, keeping the convention
+/// `crates/media` still relies on to hide it from the roster), and `name` is
 /// the account's display name, shown by the LiveKit SDK (see `crates/media`'s
 /// `describe()`, which reads `Participant::name()` and falls back to identity only when
 /// it is empty). Unlike [`build_claims_for`], identity does *not* embed a random suffix:

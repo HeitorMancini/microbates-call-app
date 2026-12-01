@@ -1,5 +1,5 @@
 //! Account-based HTTP server for Sheeshcord: auth endpoints, and (from later tasks)
-//! LiveKit tokens and roda management. Replaces the old shared-password `token-server`.
+//! LiveKit tokens and roda management. Replaces the old shared-password server.
 
 pub mod auth_routes;
 pub mod avatar;
@@ -41,9 +41,9 @@ pub struct AppState {
     pub presence: presence::PresenceCache,
 }
 
-/// Builds the router. The CORS policy mirrors the old `token-server` (any origin, since
-/// this is a local-network app with no cookies/credentials involved) but additionally
-/// allows the `Authorization` header the Bearer-token auth endpoints require.
+/// Builds the router. The CORS policy mirrors the old shared-password server (any
+/// origin, since this is a local-network app with no cookies/credentials involved) but
+/// additionally allows the `Authorization` header the Bearer-token auth endpoints require.
 pub fn build_app(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)

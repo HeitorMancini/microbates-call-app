@@ -2,7 +2,8 @@
 # e as portas 80/443 precisam estar abertas.
 {$DOMAIN} {
 	# server: contas, rodas, convites, mensagens, presença, token e WS (só escuta em
-	# 127.0.0.1). /me/avatar precisa de um limite de corpo maior (upload de foto).
+	# 127.0.0.1). /me/avatar precisa de um limite de corpo maior (upload de foto) e vem
+	# antes do matcher geral do server para ter prioridade.
 	handle /me/avatar {
 		request_body {
 			max_size 3MB
@@ -10,7 +11,11 @@
 		reverse_proxy 127.0.0.1:7890
 	}
 
-	handle /health /auth/* /me /me/* /users/* /rodas* /calls/* /presence /invites* /invitations* /messages* /ws /token {
+	# Named matcher: o Caddyfile só aceita um único caminho no matcher inline de um
+	# `handle`, então a lista de rotas do server precisa de um matcher nomeado com
+	# `path` (que aceita vários padrões, unidos por OR) + `handle @server`.
+	@server path /health /auth/* /me /me/* /users/* /rodas /rodas/* /calls/* /presence /invites/* /invitations /invitations/* /messages/* /ws /token
+	handle @server {
 		reverse_proxy 127.0.0.1:7890
 	}
 

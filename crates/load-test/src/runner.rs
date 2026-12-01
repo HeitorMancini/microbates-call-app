@@ -164,11 +164,11 @@ impl RunConfig {
         let status = res.status();
         if !status.is_success() {
             let body = res.text().await.unwrap_or_default();
-            bail!("token-server respondeu {status}: {body}");
+            bail!("servidor respondeu {status}: {body}");
         }
         res.json::<Creds>()
             .await
-            .context("resposta do token-server não é {token,url}")
+            .context("resposta do servidor não é {token,url}")
     }
 }
 

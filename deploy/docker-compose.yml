@@ -15,6 +15,8 @@ services:
     environment:
       POSTGRES_USER: sheeshcord
       POSTGRES_DB: sheeshcord
+      # Gere com `openssl rand -hex 32` (NÃO use `-base64`: "+", "/" e "=" quebram o
+      # userinfo da DATABASE_URL abaixo, que interpola esta senha sem escapar).
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -42,6 +44,8 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      # POSTGRES_PASSWORD é interpolada sem escapar: gere-a com `openssl rand -hex 32`
+      # (não `-base64`), senão "+"/"/"/"=" quebram esta URL.
       DATABASE_URL: postgres://sheeshcord:${POSTGRES_PASSWORD}@127.0.0.1:5432/sheeshcord
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
       # Chaves do chat-store (contas/chat de texto): guarde-as com o mesmo cuidado que a
@@ -60,6 +64,12 @@ services:
       AVATAR_DIR: /data/avatars
       # Só o Caddy (mesma máquina) acessa o server.
       SERVER_BIND: 127.0.0.1:7890
+      # O Caddy é o único proxy reverso na frente do server (mesma VM, rede "host"): ele
+      # sempre repassa o IP real do cliente em X-Forwarded-For, então é seguro confiar
+      # nessa última entrada do header para o rate limiter. NUNCA habilite isso se o
+      # server puder ser alcançado por qualquer outro caminho (ex.: porta exposta
+      # diretamente), senão qualquer cliente pode falsificar sua identidade no limiter.
+      TRUST_FORWARDED_FOR: "true"
     volumes:
       - avatars:/data/avatars
 

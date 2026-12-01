@@ -101,17 +101,29 @@ cd /opt/sheeshcord
 cp .env.example .env
 sed -i "s|^LIVEKIT_API_KEY=.*|LIVEKIT_API_KEY=API$(openssl rand -hex 8)|" .env
 sed -i "s|^LIVEKIT_API_SECRET=.*|LIVEKIT_API_SECRET=$(openssl rand -hex 32)|" .env
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -base64 32)|" .env
+sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
 sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 32)|" .env
 sed -i "s|^APP_HMAC_KEY=.*|APP_HMAC_KEY=$(openssl rand -base64 32)|" .env
 sed -i "s|^APP_DATA_KEY_V1=.*|APP_DATA_KEY_V1=$(openssl rand -base64 32)|" .env
 chmod 600 .env
 ```
 
+> `POSTGRES_PASSWORD` usa `-hex`, não `-base64`: o compose interpola essa senha sem
+> escapar dentro da `DATABASE_URL` (`postgres://sheeshcord:<senha>@...`), e `-base64` pode
+> gerar `+`, `/` ou `=`, que quebram essa URL. As outras três usam `-base64` porque o
+> `server`/`chat-store` aceitam Base64 ou hex de 32 bytes, e não entram em URL nenhuma.
+
 > Depois de gerar `APP_HMAC_KEY`/`APP_DATA_KEY_V1`, **faça backup delas imediatamente**
 > (ex.: num gerenciador de senhas) junto com o volume `postgres_data`. Perdê-las torna
 > e-mails e mensagens já gravados irrecuperáveis; trocar `APP_HMAC_KEY` depois de contas
 > já criadas quebra a busca de login por e-mail (veja os comentários em `.env.example`).
+
+> `TRUST_FORWARDED_FOR=true` já vem fixado no `docker-compose.yml` (não precisa ir no
+> `.env`): é seguro porque o Caddy desta stack é o único proxy na frente do `server`
+> (mesma VM, rede `host`) e sempre repassa o IP real do cliente em `X-Forwarded-For`. Sem
+> isso, todo mundo apareceria para o rate limiter como `127.0.0.1` (um único balde
+> compartilhado por todos os usuários). **Nunca** habilite essa variável se o `server`
+> puder ser alcançado por qualquer caminho que não seja o Caddy.
 
 Suba tudo:
 
@@ -206,6 +218,13 @@ docker run --rm -v sheeshcord_avatars:/data -v "$PWD":/backup alpine \
 Guarde esses arquivos **junto com** `APP_HMAC_KEY`/`APP_DATA_KEY_V1` do `.env` (sem as
 chaves, o dump do Postgres não pode ser decifrado).
 
+> A imagem do `server` já cria `/data/avatars` com o dono correto (uid/gid `65532`,
+> o usuário `nonroot` da imagem distroless), então um volume `avatars` **novo** nasce
+> com a permissão certa. Se você já tinha um volume `avatars` de antes dessa imagem
+> (dono `root`), rode uma vez: `docker run --rm -v sheeshcord_avatars:/data alpine
+> chown -R 65532:65532 /data` antes de subir o `server` — senão `PUT /me/avatar` falha
+> com `EACCES`.
+
 ## Problemas comuns
 
 | Sintoma                                     | Verifique                                                                 |
@@ -213,6 +232,8 @@ chaves, o dump do Postgres não pode ser decifrado).
 | Caddy não emite o certificado               | DNS aponta para o IP certo? TCP 80/443 abertas na Security List e no iptables? |
 | `500`/erro ao cadastrar ou logar             | `docker compose logs server`; confira `POSTGRES_PASSWORD`, `JWT_SECRET` (≥32 bytes), `APP_HMAC_KEY`/`APP_DATA_KEY_V1` no `.env` |
 | "muitas tentativas…" ao cadastrar/logar      | 10 falhas em 15 min (login) ou 5 cadastros/hora pelo mesmo IP; aguarde ou `docker compose restart server` |
+| Todo mundo é bloqueado junto, mesmo em IPs diferentes | `TRUST_FORWARDED_FOR` não está `true` no `server` (confira `docker compose logs server` / variável no compose): sem isso, todo cliente aparece como `127.0.0.1` atrás do Caddy e compartilha um único balde do rate limiter |
+| `PUT /me/avatar` falha (`500`/`EACCES` no log) | Volume `avatars` criado antes desta imagem (dono `root`); rode o `chown` da seção Backup acima |
 | Entra na sala mas sem áudio/"Aguardando imagem" | UDP 50000-50200 (Security List **e** `sudo iptables -L INPUT -n`); TCP 7881 como fallback |
 | `wait_pc_connection timed out` só para quem está fora da rede de casa | O LiveKit anuncia um IP público velho (o IP mudou depois que ele subiu): `docker compose restart livekit`. Confira também o redirecionamento de UDP 50000-50200 e TCP 7881 no roteador |
 | `/health` recusado de fora                  | Use a porta 8443 (`https://live.microbates.com:8443/health`); a Vivo bloqueia a 443 |
