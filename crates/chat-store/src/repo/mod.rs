@@ -2,6 +2,7 @@
 //! `chat-store` schema.
 
 pub mod messages;
+pub mod rodas;
 pub mod users;
 
 use crate::crypto::CryptoError;
@@ -22,6 +23,14 @@ pub enum RepoError {
     DuplicateUsername,
     #[error("not found")]
     NotFound,
+    #[error("forbidden")]
+    Forbidden,
+    #[error("a call with this name already exists")]
+    DuplicateCallName,
+    #[error("cannot remove the last remaining call")]
+    LastCall,
+    #[error("the owner cannot leave their own roda")]
+    OwnerCannotLeave,
 }
 
 /// Maps a unique-violation (SQLSTATE 23505) on one of the `users` table's partial unique
