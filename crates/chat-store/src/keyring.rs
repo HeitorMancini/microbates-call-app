@@ -124,7 +124,7 @@ impl Keyring {
 }
 
 /// Decodes a 32-byte key from hex (if the input is 64 hex characters) or Base64 otherwise.
-fn decode_key(name: &str, raw: &str) -> Result<Zeroizing<[u8; 32]>, KeyringError> {
+pub(crate) fn decode_key(name: &str, raw: &str) -> Result<Zeroizing<[u8; 32]>, KeyringError> {
     let bytes = if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         hex::decode(raw).map_err(|err| KeyringError::Invalid {
             name: name.to_string(),

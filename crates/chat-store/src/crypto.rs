@@ -109,6 +109,12 @@ pub fn aad_email(user_id: Uuid) -> Vec<u8> {
     user_id.as_bytes().to_vec()
 }
 
+pub fn aad_pending_registration_email(id: Uuid) -> Vec<u8> {
+    let mut out = b"pending-registration-email:v1".to_vec();
+    out.extend_from_slice(id.as_bytes());
+    out
+}
+
 /// AAD for a user's MFA secret: user id || `b"mfa"`.
 pub fn aad_mfa(user_id: Uuid) -> Vec<u8> {
     let mut out = user_id.as_bytes().to_vec();

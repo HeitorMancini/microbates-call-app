@@ -66,6 +66,18 @@ pub async fn create_session(
     user_agent: Option<&str>,
     ip: Option<IpAddr>,
 ) -> Result<NewSession, RepoError> {
+    let mut tx = pool.begin().await?;
+    let session = create_session_in_tx(&mut tx, user_id, user_agent, ip).await?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+pub(crate) async fn create_session_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    user_agent: Option<&str>,
+    ip: Option<IpAddr>,
+) -> Result<NewSession, RepoError> {
     let session_id = Uuid::now_v7();
     let refresh_token = generate_refresh_token();
     let token_hash = hash_refresh_token(&refresh_token);
@@ -81,7 +93,7 @@ pub async fn create_session(
     .bind(user_agent)
     .bind(ip)
     .bind(expires_at)
-    .execute(pool)
+    .execute(&mut **tx)
     .await?;
 
     Ok(NewSession {

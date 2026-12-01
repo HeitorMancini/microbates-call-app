@@ -7,6 +7,10 @@ use std::str::FromStr;
 /// pool. Returns `None` (after printing a note) when `TEST_DATABASE_URL` is unset, so tests
 /// can skip gracefully in environments without Postgres.
 pub async fn test_pool() -> Option<PgPool> {
+    test_pool_up_to(i64::MAX).await
+}
+
+pub async fn test_pool_up_to(max_version: i64) -> Option<PgPool> {
     let Ok(database_url) = std::env::var("TEST_DATABASE_URL") else {
         println!("TEST_DATABASE_URL not set; skipping test that requires Postgres");
         return None;
@@ -38,10 +42,18 @@ pub async fn test_pool() -> Option<PgPool> {
         .await
         .expect("failed to connect with scoped search_path");
 
-    chat_store::MIGRATOR
-        .run(&pool)
-        .await
-        .expect("failed to run migrations");
+    sqlx::migrate::Migrator {
+        migrations: chat_store::MIGRATOR
+            .iter()
+            .filter(|m| m.version <= max_version)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    }
+    .run(&pool)
+    .await
+    .expect("failed to run migrations");
 
     Some(pool)
 }
