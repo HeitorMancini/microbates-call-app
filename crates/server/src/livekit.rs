@@ -6,6 +6,10 @@ use thiserror::Error;
 
 pub const MAX_FIELD_LEN: usize = 64;
 
+/// How long a `/token` grant remains valid, matching the old `token-server`'s
+/// `DEFAULT_TOKEN_TTL`.
+pub const TOKEN_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValidationError {
     #[error("`{0}` must not be empty")]
@@ -92,6 +96,45 @@ pub fn build_claims_for(
     }
 }
 
+/// Builds claims for an account-based `/token` grant: identity is the caller's `user_id`
+/// (or `viewer~<user_id>` for the subscribe-only viewer, keeping the `token-server`
+/// convention `crates/media` still relies on to hide it from the roster), and `name` is
+/// the account's display name, shown by the LiveKit SDK (see `crates/media`'s
+/// `describe()`, which reads `Participant::name()` and falls back to identity only when
+/// it is empty). Unlike [`build_claims_for`], identity does *not* embed a random suffix:
+/// it must be stable so `crates/core`/`crates/media` can recognize the same account
+/// across reconnects. `jti` still gets a fresh random value per issued token.
+pub fn build_account_claims(
+    api_key: &str,
+    room: &str,
+    user_id: uuid::Uuid,
+    display_name: &str,
+    ttl: Duration,
+    now: u64,
+    viewer: bool,
+) -> Claims {
+    let identity = if viewer {
+        format!("{VIEWER_IDENTITY_PREFIX}{user_id}")
+    } else {
+        user_id.to_string()
+    };
+    Claims {
+        iss: api_key.to_owned(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        sub: identity,
+        name: display_name.trim().to_owned(),
+        nbf: now,
+        exp: now + ttl.as_secs(),
+        video: VideoGrant {
+            room_join: true,
+            room: room.trim().to_owned(),
+            can_publish: !viewer,
+            can_subscribe: true,
+            can_publish_data: !viewer,
+        },
+    }
+}
+
 pub fn encode(claims: &Claims, api_secret: &str) -> Result<String, jsonwebtoken::errors::Error> {
     jsonwebtoken::encode(
         &Header::new(Algorithm::HS256),
@@ -151,6 +194,40 @@ mod tests {
         assert!(c.video.can_subscribe && !c.video.can_publish && !c.video.can_publish_data);
         let c = build_claims("key", "sala", "ana", Duration::from_secs(60), 0);
         assert!(!c.sub.starts_with(VIEWER_IDENTITY_PREFIX) && c.video.can_publish);
+    }
+
+    #[test]
+    fn account_claims_use_stable_user_id_identity_and_display_name() {
+        let user_id = uuid::Uuid::new_v4();
+        let c = build_account_claims(
+            "key",
+            "call-abc",
+            user_id,
+            "Ana Maria",
+            Duration::from_secs(60),
+            0,
+            false,
+        );
+        assert_eq!(c.sub, user_id.to_string());
+        assert_eq!(c.name, "Ana Maria");
+        assert!(c.video.can_publish && c.video.can_subscribe && c.video.can_publish_data);
+
+        let viewer = build_account_claims(
+            "key",
+            "call-abc",
+            user_id,
+            "Ana Maria",
+            Duration::from_secs(60),
+            0,
+            true,
+        );
+        assert_eq!(viewer.sub, format!("{VIEWER_IDENTITY_PREFIX}{user_id}"));
+        assert_eq!(viewer.name, "Ana Maria");
+        assert!(
+            viewer.video.can_subscribe
+                && !viewer.video.can_publish
+                && !viewer.video.can_publish_data
+        );
     }
 
     #[test]
