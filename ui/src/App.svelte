@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { isTauri } from '@tauri-apps/api/core';
   import AuthScreen from './components/AuthScreen.svelte';
   import ConviteRecebido from './components/ConviteRecebido.svelte';
   import ControlesJanela from './components/ControlesJanela.svelte';
@@ -28,6 +29,7 @@
 
   type FaseSala = 'entrada' | 'abrindo' | 'sala' | 'fechando';
   const DISSOLVER_MS = 380;
+  const nativa = isTauri();
 
   let faseSala = $state<FaseSala>('entrada');
   let rodada = 0;
@@ -182,7 +184,7 @@
 {/if}
 
 <FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
-{#if store.backend.kind !== 'web'}
+{#if store.backend.kind !== 'web' && (naSala || auth.status !== 'signedIn' || conviteCodigo)}
   <ControlesJanela maximizar={naSala || (auth.status === 'signedIn' && preferencias.modo === 'expandida')} />
 {/if}
 
@@ -207,7 +209,11 @@
     <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
   </div>
 {:else}
-  <div class="tela">
+  <div class="tela area-interface">
+    <div class="janela-home" class:compacta={preferencias.modo === 'compacta'} class:nativa>
+    {#if store.backend.kind !== 'web'}
+      <ControlesJanela ancorado maximizar={preferencias.modo === 'expandida'} />
+    {/if}
     <HomeScreen
       {auth}
       {rodas}
@@ -219,6 +225,7 @@
       onentrar={(roda, call) => void entrarNaCall(roda, call)}
       onvoltar={() => (naHome = false)}
     />
+    </div>
   </div>
 {/if}
 
@@ -228,6 +235,28 @@
     z-index: 1;
     height: 100%;
   }
+
+  .area-interface { display: grid; place-items: center; }
+  .janela-home {
+    position: relative;
+    container-type: inline-size;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    border-radius: 0;
+    transition: width 420ms var(--ease-saida), height 420ms var(--ease-saida), border-radius 420ms var(--ease-saida);
+  }
+  .janela-home.compacta {
+    width: min(400px, calc(100% - 24px));
+    height: min(700px, calc(100% - 24px));
+    overflow: hidden;
+    border-color: #ffffff17;
+    border-radius: var(--radius-painel);
+    background: rgb(11 11 13 / 0.72);
+  }
+  .janela-home.compacta.nativa { width: 100%; height: 100%; }
 
   .sala {
     animation: abrir 420ms var(--ease-saida);

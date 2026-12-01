@@ -10,10 +10,12 @@ import HomeScreen from './HomeScreen.svelte';
 
 afterEach(() => vi.restoreAllMocks());
 
-function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boolean } = {}) {
+function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boolean; busy?: boolean; erro?: string } = {}) {
   const auth = criarAuth();
   const rodas = new RodaStore('wss://contas.teste', () => Promise.resolve('tok'), { fetchImpl: vi.fn() });
   rodas.rodas = opts.rodas ?? [criarRoda([criarCall('c1', 'Geral')])];
+  rodas.busy = opts.busy ?? false;
+  rodas.error = opts.erro ?? null;
   if (opts.convites) {
     rodas.invitations = [
       { id: 'i1', rodaId: 'r9', rodaName: 'Outra', inviteeId: 'u-eu', invitedBy: 'u-9', invitedByName: 'Zé', status: 'pending' },
@@ -35,9 +37,52 @@ function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boole
 }
 
 describe('HomeScreen', () => {
+  it('mostra quantidade, identidade e ações reais sem controles da demonstração', async () => {
+    const h = montar();
+    expect(screen.getByLabelText('Quantidade de rodas')).toHaveTextContent('1');
+    expect(screen.getByText('@ana')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Configurações' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Criar roda' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Usar convite' })).toBeInTheDocument();
+    const sair = vi.spyOn(h.auth, 'signOut').mockResolvedValue();
+    await fireEvent.click(screen.getByRole('button', { name: 'Sair da conta' }));
+    expect(sair).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/simular amigos|dados locais|visualizar alteração/i)).toBeNull();
+  });
+
+  it('carregamento e falha não viram vazio e retry impede envio duplicado', async () => {
+    const h = montar({ rodas: [], busy: true });
+    expect(screen.getByRole('status')).toHaveTextContent('Carregando rodas');
+    expect(screen.queryByText('Você ainda não está em nenhuma roda.')).toBeNull();
+    h.rodas.busy = false;
+    h.rodas.error = 'Servidor indisponível.';
+    expect(await screen.findByRole('alert')).toHaveTextContent('Servidor indisponível.');
+    let liberar!: (ok: boolean) => void;
+    const load = vi.spyOn(h.rodas, 'load').mockReturnValue(new Promise((resolve) => { liberar = resolve; }));
+    const retry = screen.getByRole('button', { name: 'Tentar novamente' });
+    await fireEvent.click(retry);
+    await fireEvent.click(retry);
+    expect(load).toHaveBeenCalledOnce();
+    expect(retry).toBeDisabled();
+    liberar(false);
+  });
+
+  it('convite fica no diálogo e erro mantém valor e foco', async () => {
+    const h = montar();
+    expect(screen.queryByLabelText('Link ou código de convite')).toBeNull();
+    vi.spyOn(h.rodas, 'redeemLink').mockImplementation(async () => { h.rodas.error = 'Convite inválido.'; return false; });
+    await fireEvent.click(screen.getByRole('button', { name: 'Usar convite' }));
+    const campo = screen.getByLabelText('Link ou código de convite');
+    await fireEvent.input(campo, { target: { value: 'invalido' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Entrar com convite' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Convite inválido.');
+    expect(campo).toHaveValue('invalido');
+    expect(campo).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: 'Usar convite' })).toBeInTheDocument();
+  });
   it('lista as rodas e observa a presença enquanto montada', () => {
     const { presence, parar, unmount } = montar();
-    expect(screen.getByRole('button', { name: /Roda Teste/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Roda Teste/ })).toBeInTheDocument();
     expect(presence.watchAll).toHaveBeenCalled();
     unmount();
     expect(parar).toHaveBeenCalled();
@@ -50,35 +95,27 @@ describe('HomeScreen', () => {
 
   it('clicar no cartão com uma call entra nela', async () => {
     const { onentrar } = montar();
-    await userEvent.setup().click(screen.getByRole('button', { name: /Roda Teste/ }));
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Roda Teste/ }));
     expect(onentrar).toHaveBeenCalledWith(expect.objectContaining({ id: 'roda-1' }), expect.objectContaining({ id: 'c1' }));
   });
 
   it('o balão chama onchat com a roda', async () => {
     const { onchat } = montar();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Abrir chat da roda' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Abrir chat da roda Roda Teste' }));
     expect(onchat).toHaveBeenCalledWith(expect.objectContaining({ id: 'roda-1' }));
   });
 
-  it('passar o mouse no cartão define --alvo-y no perfil e sair remove', async () => {
+  it('hover e foco do cartão não deslocam o perfil', async () => {
     montar();
     const perfil = screen.getByRole('region', { name: 'Seu perfil' });
     const cartao = document.querySelector('[data-roda-id]') as HTMLElement;
     vi.spyOn(cartao, 'getBoundingClientRect').mockReturnValue({ top: 300, height: 100 } as DOMRect);
     vi.spyOn(perfil, 'getBoundingClientRect').mockReturnValue({ top: 100, height: 100 } as DOMRect);
     await fireEvent.pointerOver(cartao);
-    expect(perfil.style.getPropertyValue('--alvo-y')).toBe('70px');
+    expect(perfil.style.getPropertyValue('--alvo-y')).toBe('');
+    await fireEvent.focusIn(cartao);
     await fireEvent.pointerOut(cartao, { relatedTarget: document.body });
     expect(perfil.style.getPropertyValue('--alvo-y')).toBe('');
-  });
-
-  it('com movimento reduzido o perfil não se move', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} }));
-    montar();
-    const perfil = screen.getByRole('region', { name: 'Seu perfil' });
-    await fireEvent.pointerOver(document.querySelector('[data-roda-id]') as HTMLElement);
-    expect(perfil.style.getPropertyValue('--alvo-y')).toBe('');
-    vi.unstubAllGlobals();
   });
 
   it('criar roda: abre o diálogo e chama rodas.create', async () => {
@@ -116,7 +153,7 @@ describe('HomeScreen', () => {
     const h = montar();
     const join = vi.spyOn(h.store, 'join');
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda' }));
+    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda Roda Teste' }));
     expect(await screen.findByRole('region', { name: 'Chat da roda Roda Teste' })).toBeInTheDocument();
     await user.type(screen.getByLabelText('Mensagem'), 'oi{Enter}');
     await vi.waitFor(() =>
@@ -130,7 +167,7 @@ describe('HomeScreen', () => {
     const h = montar();
     await h.store.join(h.rodas.rodas[0], h.rodas.rodas[0].calls[0], 'wss://x');
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda' }));
+    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda Roda Teste' }));
     await screen.findByRole('region', { name: 'Chat da roda Roda Teste' });
     expect(h.store.presente).toBe(true);
     await user.click(screen.getByRole('button', { name: 'Voltar para as rodas' }));
@@ -141,7 +178,7 @@ describe('HomeScreen', () => {
 
   it('chat_view_closes_with_notice_when_roda_is_deleted_or_left', async () => {
     const h = montar();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Abrir chat da roda' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Abrir chat da roda Roda Teste' }));
     await screen.findByRole('region', { name: 'Chat da roda Roda Teste' });
     h.rodas.applyEvent({ type: 'rodaDeleted', rodaId: 'roda-1' } as unknown as RodaEvent);
     expect(await screen.findByText('Esta roda foi excluída.')).toBeInTheDocument();
@@ -152,7 +189,7 @@ describe('HomeScreen', () => {
     const h = montar();
     h.rodas.rodas = [{ ...h.rodas.rodas[0], unread: 4 }];
     expect(await screen.findByText('4 mensagens não lidas')).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Abrir chat da roda' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Abrir chat da roda Roda Teste' }));
     await vi.waitFor(() => expect(h.rodas.rodas[0].unread).toBe(0));
   });
 });

@@ -142,6 +142,7 @@
   }
 
   .painel-dialogo {
+    box-sizing: border-box;
     margin: auto;
     width: min(460px, calc(100vw - 2rem));
     padding: 1.5rem;
@@ -149,6 +150,9 @@
     border-radius: var(--radius-painel);
     background: var(--color-casco);
     color: var(--color-giz);
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .painel-dialogo[open] {

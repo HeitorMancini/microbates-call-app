@@ -1,11 +1,17 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { criarAuth, criarCall, criarPresenca } from '../test/fabrica';
 import ChamadasMenu from './ChamadasMenu.svelte';
 
 const calls = [criarCall('c1', 'Geral'), criarCall('c2', 'Jogos', 1)];
 const presence = [criarPresenca('c1', [{ id: 'u-1', nome: 'Bia', key: 'k1' }, { id: 'u-2', nome: 'Caio' }]), criarPresenca('c2', [])];
+beforeEach(() => {
+  Object.defineProperties(HTMLElement.prototype, {
+    showPopover: { configurable: true, value() {} },
+    hidePopover: { configurable: true, value() {} },
+  });
+});
 
 function montar(over: Record<string, unknown> = {}) {
   const props = { auth: criarAuth(), calls, presence, onescolher: vi.fn(), onfechar: vi.fn(), ...over };

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { criarAuth } from '../test/fabrica';
@@ -13,7 +13,7 @@ describe('PerfilPainel', () => {
     render(PerfilPainel, { auth });
     expect(screen.getByText('Ana')).toBeInTheDocument();
     expect(screen.getByTestId('avatar-blob')).toBeInTheDocument();
-    expect(screen.queryByText(/trocar foto|cor de destaque|configura/i)).toBeNull();
+    expect(screen.queryByText(/trocar foto|cor de destaque/i)).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Editar perfil' }));
     expect(screen.getByText(/trocar foto/i)).toBeInTheDocument();
@@ -44,6 +44,17 @@ describe('PerfilPainel', () => {
     render(PerfilPainel, { auth });
     const foto = await screen.findByTestId('avatar-foto');
     expect(foto).toHaveAttribute('src', 'blob:u-eu-eu-0');
+  });
+
+  it('nome longo, foto e username permanecem identidades distintas', async () => {
+    const auth = criarAuth({ displayName: 'Um nome de exibição longo sem mudar o identificador', hasAvatar: true });
+    render(PerfilPainel, { auth });
+    expect(await screen.findByTestId('avatar-foto')).toHaveAttribute('src', 'blob:u-eu-eu-0');
+    expect(screen.getByText(auth.user!.displayName)).toBeInTheDocument();
+    expect(screen.getByText('@ana')).toBeInTheDocument();
+    auth.user = { ...auth.user!, displayName: 'Outro nome' };
+    expect(await screen.findByText('Outro nome')).toBeInTheDocument();
+    expect(screen.getByText('@ana')).toBeInTheDocument();
   });
 });
 
@@ -155,7 +166,7 @@ describe('PerfilEditar (popover)', () => {
     const auth = criarAuth();
     const sair = vi.spyOn(auth, 'signOut').mockResolvedValue();
     const { user, onconfiguracoes } = await abrir(auth);
-    await user.click(screen.getByRole('button', { name: 'Sair da conta' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Editar perfil' })).getByRole('button', { name: 'Sair da conta' }));
     expect(sair).toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: /configurações completas/i }));
     expect(onconfiguracoes).toHaveBeenCalled();

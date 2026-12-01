@@ -123,7 +123,7 @@ describe('App', () => {
     rodas.rodas = [criarRoda([criarCall('c1', 'Geral')])];
     let liberar: (ok: boolean) => void = () => {};
     const join = vi.spyOn(store, 'join').mockReturnValue(new Promise<boolean>((r) => (liberar = r)));
-    const cartao = await screen.findByRole('button', { name: /Roda Teste/ });
+    const cartao = await screen.findByRole('button', { name: /^Roda Teste/ });
     await fireEvent.click(cartao);
     await fireEvent.click(cartao);
     expect(join).toHaveBeenCalledTimes(1);

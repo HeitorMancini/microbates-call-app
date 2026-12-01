@@ -223,15 +223,15 @@ test('prévia alterna os blobs sem desfazer a fileira', async ({ page }) => {
   expect(await posicoes()).toEqual(inicial);
 });
 
-test('login com uma conta existente leva à home dividida', async ({ page }) => {
+test('login com uma conta existente leva à home de rodas', async ({ page }) => {
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Roda Demo/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Roda Demo/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Editar perfil' })).toBeVisible();
   await expectNoA11yViolations(page);
 });
 
-test('cadastro, criar roda, espiar vazia, hover do avatar e editar perfil', async ({ page }) => {
+test('cadastro, criar roda, espiar vazia e editar perfil sem mover avatar', async ({ page }) => {
   await page.goto('/?mock=1');
   await page.getByRole('button', { name: 'Criar uma conta' }).click();
   await page.getByLabel('Nome de usuário').fill(`ana${Date.now()}`);
@@ -243,16 +243,16 @@ test('cadastro, criar roda, espiar vazia, hover do avatar e editar perfil', asyn
   await page.getByRole('button', { name: /Criar roda/ }).click();
   await page.getByLabel('Nome da roda').fill('Nova Roda');
   await page.getByRole('button', { name: 'Criar', exact: true }).click();
-  const cartao = page.getByRole('button', { name: /Nova Roda/ });
+  const cartao = page.getByRole('button', { name: /^Nova Roda/ });
   await expect(cartao).toBeVisible();
 
-  await page.getByRole('button', { name: 'Espiar roda' }).click();
+  await page.getByRole('button', { name: 'Espiar roda Nova Roda' }).click();
   await expect(page.getByText(/sem áudio/i)).toBeVisible();
   await page.keyboard.press('Escape');
 
   const avatar = page.getByTestId('perfil-avatar');
   await cartao.hover();
-  await expect(avatar).toHaveCSS('transform', /matrix/);
+  await expect(avatar).toHaveCSS('transform', 'none');
 
   await page.getByRole('button', { name: 'Editar perfil' }).click();
   await page.getByLabel('Nome de exibição').fill('Ana Nova');
@@ -270,7 +270,7 @@ test('login com senha errada mostra o erro do servidor', async ({ page }) => {
 
 test('chat da roda na home: abre, envia e volta sem entrar em call', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: 'Abrir chat da roda' }).click();
+  await page.getByRole('button', { name: 'Abrir chat da roda Roda Demo' }).click();
   await expect(page.getByRole('region', { name: 'Chat da roda Roda Demo' })).toBeVisible();
   await page.getByLabel('Mensagem', { exact: true }).fill('<b>olá</b> pela home');
   await page.keyboard.press('Enter');
@@ -284,7 +284,7 @@ test('chat da roda na home: abre, envia e volta sem entrar em call', async ({ pa
 
 test('na call: chat por atalho e convite por link (o mock é por aba, sem segunda conta)', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: /Roda Demo/ }).click();
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Geral' })).toBeVisible();
 
   await page.keyboard.press('Control+Shift+C');
@@ -301,6 +301,107 @@ test('na call: chat por atalho e convite por link (o mock é por aba, sem segund
   const codigo = await page.getByLabel('Link de convite').inputValue();
   expect(codigo).toContain('/#/convite/');
   await expectNoA11yViolations(page);
+});
+
+test.describe('home redesenhada:', () => {
+  test('compacta inicial usa card e organização vertical dentro de navegador largo', async ({ page }, info) => {
+    await page.addInitScript(() => localStorage.setItem('sheeshcord:interface', 'compacta'));
+    await signIn(page);
+    await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+    await expect(page.locator('.janela-home')).toHaveCSS('border-radius', '22px');
+    const medidas = await page.locator('.janela-home').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const perfil = el.querySelector('[aria-label="Seu perfil"]')!.getBoundingClientRect();
+      const lista = el.querySelector('[aria-label="Rodas"]')!.getBoundingClientRect();
+      return { width: r.width, height: r.height, vertical: perfil.bottom <= lista.top, semOverflow: el.scrollWidth <= el.clientWidth };
+    });
+    expect(medidas.width).toBeLessThanOrEqual(400);
+    expect(medidas.height).toBeLessThanOrEqual(700);
+    expect(medidas.vertical).toBe(true);
+    expect(medidas.semOverflow).toBe(true);
+    await expectNoA11yViolations(page);
+    await page.screenshot({ path: info.outputPath('home-compacta.png') });
+  });
+
+  test('expandida mantém espiar e chat independentes da voz', async ({ page }, info) => {
+    await page.setViewportSize({ width: 960, height: 620 });
+    await signIn(page);
+    await page.getByRole('button', { name: 'Espiar roda Roda Demo' }).click();
+    await expect(page.getByText(/sem áudio/i)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Abrir chat da roda Roda Demo' }).click();
+    await expect(page.getByRole('region', { name: 'Chat da roda Roda Demo' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Em call' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expectNoA11yViolations(page);
+    await page.screenshot({ path: info.outputPath('home-expandida.png') });
+    await page.getByRole('button', { name: /^Roda Demo/ }).click();
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
+  });
+
+  test('menu do último card longo fica na viewport e aceita teclado', async ({ page }) => {
+    await page.setViewportSize({ width: 760, height: 620 });
+    await signIn(page);
+    for (let i = 1; i <= 6; i++) {
+      await page.getByRole('button', { name: 'Criar roda' }).click();
+      await page.getByLabel('Nome da roda').fill(`Lista ${i}`);
+      await page.getByRole('button', { name: 'Criar', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: 'Criar roda' })).not.toBeVisible();
+    }
+    const ultimo = page.getByRole('button', { name: /^Lista 6/ });
+    await ultimo.click();
+    await page.getByRole('button', { name: 'Geral', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Adicionar call/ }).click();
+    await page.getByLabel('Nome da nova call').fill('Extra');
+    await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await ultimo.click();
+    const menu = page.getByRole('menu', { name: 'Chamadas da roda' });
+    await expect(menu).toBeVisible();
+    expect(await menu.evaluate((el) => el.matches(':popover-open'))).toBe(true);
+    const r = (await menu.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(0);
+    expect(r.y).toBeGreaterThanOrEqual(0);
+    expect(r.x + r.width).toBeLessThanOrEqual(760);
+    expect(r.y + r.height).toBeLessThanOrEqual(620);
+    await page.keyboard.press('Escape');
+    await expect(ultimo).toBeFocused();
+    await ultimo.click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Extra', level: 1 })).toBeVisible();
+  });
+
+  for (const width of [320, 390]) {
+    test(`perfil longo e editor alcançáveis em ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 320 ? 760 : 844 });
+      await signIn(page);
+      await page.getByRole('button', { name: 'Editar perfil' }).click();
+      const nome = 'Um nome de exibição bem longo e ainda editável';
+      await page.getByLabel('Nome de exibição').fill(nome);
+      await page.getByLabel('Nome de exibição').press('Enter');
+      await expect(page.getByLabel('Nome de exibição')).toHaveValue(nome);
+      await expect(page.getByRole('dialog', { name: 'Editar perfil' })).toBeVisible();
+      await expect(page.getByLabel('Cor personalizada')).toBeInViewport();
+      await expectNoA11yViolations(page);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: 'Editar perfil' })).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    });
+  }
+
+  test('convite inválido mantém valor e Esc devolve foco ao acionador', async ({ page }) => {
+    await signIn(page);
+    await page.getByRole('button', { name: 'Usar convite' }).click();
+    await page.getByLabel('Link ou código de convite').fill('invalido');
+    await page.getByRole('button', { name: 'Entrar com convite' }).click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+    await expect(page.getByLabel('Link ou código de convite')).toHaveValue('invalido');
+    await expectNoA11yViolations(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Usar convite' })).toBeFocused();
+  });
 });
 
 // As jornadas abaixo (entrar numa chamada, mutar, compartilhar tela, trocar de
