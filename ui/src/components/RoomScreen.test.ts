@@ -168,6 +168,15 @@ describe('RoomScreen', () => {
     expect(screen.getByRole('button', { name: 'Abrir chat de texto' })).toHaveFocus();
   });
 
+  it('Esc_inside_a_dialog_does_not_also_close_the_chat', async () => {
+    const { user } = await setup();
+    await user.click(screen.getByRole('button', { name: 'Abrir chat de texto' }));
+    await user.click(screen.getByRole('button', { name: /Configurações/ }));
+    expect(screen.getByRole('region', { name: 'Chat de texto' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('region', { name: 'Chat de texto' })).toBeInTheDocument();
+  });
+
   it('chamadas novas do dono aparecem no seletor da roda ao vivo', async () => {
     const { rodas, user } = await setup();
     rodas.rodas = [{ ...roda, calls: [...roda.calls, { id: 'call-4', rodaId: roda.id, name: 'Call 4', position: 3 }] }];

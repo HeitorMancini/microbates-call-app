@@ -128,7 +128,10 @@
   }
 
   function aoTeclar(e: KeyboardEvent) {
-    if (ajustando && e.key === 'Escape') fecharAjuste();
+    if (ajustando && e.key === 'Escape') {
+      e.preventDefault();
+      fecharAjuste();
+    }
   }
 </script>
 

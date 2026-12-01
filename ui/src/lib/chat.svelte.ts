@@ -212,7 +212,10 @@ export class ChatStore {
       return true;
     } catch (err) {
       if (this.#aoPerder(rodaId, err)) return false;
-      this.#trocarLocal(rodaId, local.id, { ...local, status: 'failed' });
+      // Se o eco já trocou este pendente, não há o que marcar como falho.
+      if (this.chatOf(rodaId).messages.some((m) => m.id === local.id)) {
+        this.#trocarLocal(rodaId, local.id, { ...local, status: 'failed' });
+      }
       this.#patch(rodaId, {
         sendError:
           err instanceof ApiError && err.status === 429
@@ -228,7 +231,11 @@ export class ChatStore {
       case 'message': {
         const chat = this.chats[event.rodaId];
         if (chat?.loaded) {
-          // O eco do próprio envio entra por id; o pendente só sai quando o POST responde.
+          if (event.senderId === this.#self()?.id) {
+            // Eco do próprio envio: o pendente mais antigo com o mesmo texto vira a mensagem confirmada.
+            const pendente = chat.messages.find((m) => m.status === 'pending' && m.content === event.content);
+            if (pendente) this.#trocarLocal(event.rodaId, pendente.id, null);
+          }
           this.#merge(event.rodaId, [
             {
               id: event.id,

@@ -80,6 +80,8 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape' && chatAberto && !e.defaultPrevented) {
+      // O Esc de um dialog nativo ou do ajuste do Palco não deve fechar também o chat.
+      if (document.querySelector('dialog[open]')) return;
       e.preventDefault();
       fecharChat();
       return;

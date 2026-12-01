@@ -171,16 +171,34 @@ describe('ChatStore', () => {
     );
   });
 
-  it('identical_pending_message_is_not_swapped_by_another_echo_with_same_content', async () => {
+  it('identical_pending_message_is_consumed_by_own_echo_without_duplicate_bubble', async () => {
     const { chat } = montar((_url, init) =>
       init?.method === 'POST' ? new Promise<Response>(() => {}) : jsonRes([]),
     );
     await chat.load('roda-1');
     void chat.send('roda-1', 'oi');
+    void chat.send('roda-1', 'oi');
     chat.applyEvent(msgEvt('7', 'oi', 'u-eu'));
     const mensagens = chat.chatOf('roda-1').messages;
     expect(mensagens.filter((m) => m.status === 'pending')).toHaveLength(1);
-    expect(mensagens.some((m) => m.id === '7')).toBe(true);
+    expect(mensagens.filter((m) => m.id === '7')).toHaveLength(1);
+  });
+
+  it('post_failing_after_own_echo_leaves_no_failed_bubble', async () => {
+    const post: { rejeitar?: (e: unknown) => void } = {};
+    const { chat } = montar((_url, init) =>
+      init?.method === 'POST' ? new Promise<Response>((_r, rej) => (post.rejeitar = rej)) : jsonRes([]),
+    );
+    await chat.load('roda-1');
+    const envio = chat.send('roda-1', 'oi');
+    chat.applyEvent(msgEvt('7', 'oi', 'u-eu'));
+    await vi.waitFor(() => expect(post.rejeitar).toBeDefined());
+    post.rejeitar!(new TypeError('rede'));
+    await envio;
+    const mensagens = chat.chatOf('roda-1').messages;
+    expect(mensagens).toHaveLength(1);
+    expect(mensagens[0]).toMatchObject({ id: '7', content: 'oi' });
+    expect(mensagens.some((m) => m.status === 'failed')).toBe(false);
   });
 
   it('Resync_refetches_loaded_chats', async () => {
