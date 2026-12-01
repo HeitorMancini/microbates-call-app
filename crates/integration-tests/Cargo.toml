@@ -1,13 +1,13 @@
 [package]
 name = "integration-tests"
-description = "End-to-end tests against a local livekit-server and the token-server"
+description = "End-to-end tests against a local livekit-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [dependencies]
-token-server = { path = "../token-server" }
+server = { path = "../server" }
 tokio = { workspace = true }
 
 [dev-dependencies]
@@ -16,6 +16,4 @@ jsonwebtoken = { version = "11", default-features = false, features = ["rust_cry
 livekit-api = { version = "0.10", default-features = false, features = ["services"] }
 livekit-protocol = "0.8"
 prost = "0.14"
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
-serde_json = { workspace = true }
 tokio-tungstenite = "0.30"

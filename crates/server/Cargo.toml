@@ -1,6 +1,6 @@
 [package]
-name = "token-server"
-description = "HTTP server that issues LiveKit access tokens for Sheeshcord"
+name = "server"
+description = "Account-based HTTP server: auth, rodas and LiveKit tokens for Sheeshcord"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,21 +9,25 @@ license.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "token-server"
+name = "server"
 path = "src/main.rs"
 
 [dependencies]
 axum = "0.8"
+chat-store = { path = "../chat-store" }
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "macros"] }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 
 [dev-dependencies]
+base64 = "0.22"
+hex = "0.4"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

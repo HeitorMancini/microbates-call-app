@@ -1,11 +1,12 @@
-//! Helpers for running a real `livekit-server` and an in-process token-server in tests.
+//! Helpers for running a real `livekit-server` in tests, and for building LiveKit JWTs via
+//! `server::livekit` (the HTTP `/token` route now requires an account and roda membership,
+//! so integration tests build tokens directly instead of calling it over HTTP; see
+//! accounts-and-rodas plan Task 3).
 
-use std::net::{SocketAddr, TcpListener, UdpSocket};
+use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
-
-use tokio::sync::oneshot;
 
 pub const API_KEY: &str = "devkey";
 pub const API_SECRET: &str = "devsecretdevsecretdevsecretdevsecret";
@@ -113,43 +114,16 @@ impl Drop for LiveKitServer {
     }
 }
 
-/// An in-process token-server; shuts down on drop.
-pub struct TokenServer {
-    pub addr: SocketAddr,
-    shutdown: Option<oneshot::Sender<()>>,
-}
-
-impl TokenServer {
-    pub async fn start(livekit_url: &str, api_secret: &str) -> std::io::Result<Self> {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
-        let config = token_server::Config {
-            api_key: API_KEY.to_owned(),
-            api_secret: api_secret.to_owned(),
-            livekit_url: livekit_url.to_owned(),
-            bind: addr,
-            token_ttl: Duration::from_secs(600),
-            access_password: None,
-        };
-        let (tx, rx) = oneshot::channel::<()>();
-        tokio::spawn(token_server::serve(listener, config, async {
-            let _ = rx.await;
-        }));
-        Ok(Self {
-            addr,
-            shutdown: Some(tx),
-        })
-    }
-
-    pub fn url(&self) -> String {
-        format!("http://{}", self.addr)
-    }
-}
-
-impl Drop for TokenServer {
-    fn drop(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
-        }
-    }
+/// Builds and signs a LiveKit access token the same way `server`'s eventual `/token` route
+/// will, without going over HTTP (that route now requires an account and roda membership;
+/// see accounts-and-rodas plan Task 3).
+pub fn build_token(api_secret: &str, room: &str, name: &str) -> String {
+    let claims = server::livekit::build_claims(
+        API_KEY,
+        room,
+        name,
+        Duration::from_secs(600),
+        server::livekit::unix_now(),
+    );
+    server::livekit::encode(&claims, api_secret).expect("signing a token cannot fail")
 }

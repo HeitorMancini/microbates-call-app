@@ -1,4 +1,6 @@
-use token_server::Config;
+use chat_store::keyring::Keyring;
+use server::{AppState, Config, Hub, Limiter};
+use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -18,6 +20,31 @@ async fn main() {
         }
     };
 
+    let keyring = match Keyring::from_env() {
+        Ok(keyring) => keyring,
+        Err(e) => {
+            tracing::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+
+    let pool = match PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&config.database_url)
+        .await
+    {
+        Ok(pool) => pool,
+        Err(e) => {
+            tracing::error!("failed to connect to database: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    if let Err(e) = chat_store::MIGRATOR.run(&pool).await {
+        tracing::error!("failed to run migrations: {e}");
+        std::process::exit(1);
+    }
+
     let listener = match tokio::net::TcpListener::bind(config.bind).await {
         Ok(listener) => listener,
         Err(e) => {
@@ -25,10 +52,15 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    tracing::info!(bind = %config.bind, livekit_url = %config.livekit_url, "token-server listening");
-    if config.access_password.is_none() {
-        tracing::warn!("ACCESS_PASSWORD not set: anyone reaching this server can get a token");
-    }
+    tracing::info!(bind = %config.bind, "server listening");
+
+    let state = AppState {
+        pool,
+        keyring,
+        config,
+        hub: Hub,
+        limiter: Limiter::new(),
+    };
 
     let shutdown = async {
         let ctrl_c = async {
@@ -50,7 +82,7 @@ async fn main() {
         }
         tracing::info!("shutting down");
     };
-    if let Err(e) = token_server::serve(listener, config, shutdown).await {
+    if let Err(e) = server::serve(listener, state, shutdown).await {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }
