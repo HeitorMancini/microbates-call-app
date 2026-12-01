@@ -11,3 +11,4 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 pub mod crypto;
 pub mod keyring;
 pub mod repo;
+pub mod rotate;
