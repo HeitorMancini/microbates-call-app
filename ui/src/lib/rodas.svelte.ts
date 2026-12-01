@@ -308,7 +308,7 @@ export class RodaStore {
   /** Aplica um evento recebido do WS (`connectRodaSocket`) ao estado local. */
   applyEvent(event: RodaEvent): void {
     switch (event.type) {
-      case 'InvitationReceived':
+      case 'invitationReceived':
         this.invitations = [
           ...this.invitations,
           {
@@ -322,12 +322,12 @@ export class RodaStore {
           },
         ];
         break;
-      case 'MemberJoined':
+      case 'memberJoined':
         this.rodas = this.rodas.map((r) =>
           r.id === event.rodaId ? { ...r, memberCount: r.memberCount + 1 } : r,
         );
         break;
-      case 'MemberLeft':
+      case 'memberLeft':
         if (event.userId === this.#selfUserId()) {
           this.rodas = this.rodas.filter((r) => r.id !== event.rodaId);
         } else {
@@ -336,15 +336,15 @@ export class RodaStore {
           );
         }
         break;
-      case 'RodaDeleted':
+      case 'rodaDeleted':
         this.rodas = this.rodas.filter((r) => r.id !== event.rodaId);
         break;
-      case 'CallAdded':
+      case 'callAdded':
         this.rodas = this.rodas.map((r) =>
           r.id === event.rodaId ? { ...r, calls: [...r.calls, event.call] } : r,
         );
         break;
-      case 'CallRemoved':
+      case 'callRemoved':
         this.#dropCall(event.callId);
         break;
       default:
@@ -366,7 +366,7 @@ export class RodaStore {
       {
         onEvent: (raw) => {
           const event = raw as RodaEvent;
-          if (event && event.type === 'Resync') {
+          if (event && event.type === 'resync') {
             void this.load();
             return;
           }

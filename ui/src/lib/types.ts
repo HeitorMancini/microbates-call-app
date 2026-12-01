@@ -159,18 +159,21 @@ export interface CallPresence {
   participants: PresenceParticipant[];
 }
 
-/** Eventos de `GET /ws?token=...` (ver CONTRACT.md e `crates/server/src/hub.rs`). */
+/** Eventos de `GET /ws?token=...` (ver CONTRACT.md e `crates/server/src/hub.rs`). O
+ * servidor serializa `Event` com `#[serde(tag = "type", rename_all = "camelCase",
+ * rename_all_fields = "camelCase")]`: a tag no fio é o nome da variante em camelCase
+ * (`"message"`, `"invitationReceived"`, `"resync"`, ...), não o PascalCase do Rust. */
 export type RodaEvent =
-  | { type: 'Message'; rodaId: string; id: string; senderId: string; senderName: string; content: string; createdAt: string }
-  | { type: 'Edited'; rodaId: string; id: string; content: string; editedAt: string }
-  | { type: 'Deleted'; rodaId: string; id: string }
-  | { type: 'InvitationReceived'; id: string; rodaId: string; rodaName: string; invitedBy: string; invitedByName: string }
-  | { type: 'MemberJoined'; rodaId: string; userId: string; username: string }
-  | { type: 'MemberLeft'; rodaId: string; userId: string }
-  | { type: 'RodaDeleted'; rodaId: string }
-  | { type: 'CallAdded'; rodaId: string; call: Call }
-  | { type: 'CallRemoved'; rodaId: string; callId: string }
-  | { type: 'Resync' };
+  | { type: 'message'; rodaId: string; id: string; senderId: string; senderName: string; content: string; createdAt: string }
+  | { type: 'edited'; rodaId: string; id: string; content: string; editedAt: string }
+  | { type: 'deleted'; rodaId: string; id: string }
+  | { type: 'invitationReceived'; id: string; rodaId: string; rodaName: string; invitedBy: string; invitedByName: string }
+  | { type: 'memberJoined'; rodaId: string; userId: string; username: string }
+  | { type: 'memberLeft'; rodaId: string; userId: string }
+  | { type: 'rodaDeleted'; rodaId: string }
+  | { type: 'callAdded'; rodaId: string; call: Call }
+  | { type: 'callRemoved'; rodaId: string; callId: string }
+  | { type: 'resync' };
 
 export const EVENTS = {
   state: 'room://state',

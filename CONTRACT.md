@@ -98,7 +98,11 @@ código `4001`/`"token_expired"` quando o access token expira, ou `4002`/`"sessi
 na próxima verificação periódica (padrão a cada 30 s) se a sessão foi revogada
 (logout/refresh/etc). O servidor nunca espera nada do cliente além de ping/close
 (tratados pelo axum/tungstenite antes da aplicação); não existe protocolo
-cliente->servidor por esse socket. Eventos (`{"type": ..., ...}`):
+cliente->servidor por esse socket. Eventos (`{"type": ..., ...}`, a tag da variante
+serializada em `camelCase` via `#[serde(rename_all = "camelCase")]` — no fio é
+`"message"`, `"edited"`, `"deleted"`, `"invitationReceived"`, `"memberJoined"`,
+`"memberLeft"`, `"rodaDeleted"`, `"callAdded"`, `"callRemoved"`, `"resync"`, nunca o
+PascalCase das variantes Rust abaixo):
 `Message`, `Edited`, `Deleted`, `InvitationReceived`, `MemberJoined`, `MemberLeft`,
 `RodaDeleted`, `CallAdded{call: CallEventPayload}`, `CallRemoved`, e `Resync` (o canal do
 cliente encheu e um evento foi descartado; a UI deve recarregar rodas/mensagens pela
