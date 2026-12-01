@@ -74,7 +74,7 @@ async fn main() {
         pool,
         keyring,
         config,
-        hub: Hub,
+        hub: Hub::default(),
         limiter: Limiter::new(),
         avatar_store,
         presence,

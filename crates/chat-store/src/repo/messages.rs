@@ -254,3 +254,114 @@ pub async fn delete_message(pool: &PgPool, message_id: Uuid) -> Result<(), RepoE
 
     Ok(())
 }
+
+/// Returns `(channel_id, sender_id)` for a live (non-deleted) message, or `None` if it
+/// doesn't exist or is already deleted. Used by the API layer to resolve a message's
+/// owner/channel before an edit/delete, so authorship and membership can be checked
+/// (and, on failure, a single uniform response given) without exposing whether a message
+/// exists to a caller who isn't its author.
+pub async fn message_owner(
+    pool: &PgPool,
+    message_id: Uuid,
+) -> Result<Option<(Uuid, Option<Uuid>)>, RepoError> {
+    let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT channel_id, sender_id FROM messages WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(message_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// A decrypted message plus its sender's current display name (as of this read, not as
+/// of when it was sent). `None` when the sender row is missing (e.g. a soft-deleted
+/// user with no profile left) or the message has no sender.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageWithSender {
+    pub message: Message,
+    pub sender_display_name: Option<String>,
+}
+
+const MESSAGE_WITH_SENDER_COLUMNS: &str = "m.id, m.channel_id, m.sender_id, \
+     m.content_ciphertext, m.content_nonce, m.attachments_ciphertext, m.attachments_nonce, \
+     m.key_version, m.reply_to_id, m.created_at, m.edited_at, p.display_name AS sender_display_name";
+
+#[derive(sqlx::FromRow)]
+struct MessageWithSenderRow {
+    id: Uuid,
+    channel_id: Uuid,
+    sender_id: Option<Uuid>,
+    content_ciphertext: Option<Vec<u8>>,
+    content_nonce: Option<Vec<u8>>,
+    attachments_ciphertext: Option<Vec<u8>>,
+    attachments_nonce: Option<Vec<u8>>,
+    key_version: i16,
+    reply_to_id: Option<Uuid>,
+    created_at: OffsetDateTime,
+    edited_at: Option<OffsetDateTime>,
+    sender_display_name: Option<String>,
+}
+
+impl MessageWithSenderRow {
+    fn decrypt(self, keyring: &Keyring) -> Result<MessageWithSender, RepoError> {
+        let sender_display_name = self.sender_display_name;
+        let row = MessageRow {
+            id: self.id,
+            channel_id: self.channel_id,
+            sender_id: self.sender_id,
+            content_ciphertext: self.content_ciphertext,
+            content_nonce: self.content_nonce,
+            attachments_ciphertext: self.attachments_ciphertext,
+            attachments_nonce: self.attachments_nonce,
+            key_version: self.key_version,
+            reply_to_id: self.reply_to_id,
+            created_at: self.created_at,
+            edited_at: self.edited_at,
+        };
+        Ok(MessageWithSender {
+            message: row.decrypt(keyring)?,
+            sender_display_name,
+        })
+    }
+}
+
+/// Same pagination/ordering as [`list_messages`], but each message is paired with its
+/// sender's current display name (`LEFT JOIN`s `user_profiles`, so a message from a
+/// since-deleted user still comes back, just with `sender_display_name: None`).
+pub async fn list_with_senders(
+    pool: &PgPool,
+    keyring: &Keyring,
+    channel_id: Uuid,
+    before: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<MessageWithSender>, RepoError> {
+    let rows: Vec<MessageWithSenderRow> = match before {
+        Some(before) => {
+            sqlx::query_as(&format!(
+                "SELECT {MESSAGE_WITH_SENDER_COLUMNS} FROM messages m \
+                 LEFT JOIN user_profiles p ON p.user_id = m.sender_id \
+                 WHERE m.channel_id = $1 AND m.id < $2 AND m.deleted_at IS NULL \
+                 ORDER BY m.id DESC LIMIT $3",
+            ))
+            .bind(channel_id)
+            .bind(before)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?
+        }
+        None => {
+            sqlx::query_as(&format!(
+                "SELECT {MESSAGE_WITH_SENDER_COLUMNS} FROM messages m \
+                 LEFT JOIN user_profiles p ON p.user_id = m.sender_id \
+                 WHERE m.channel_id = $1 AND m.deleted_at IS NULL \
+                 ORDER BY m.id DESC LIMIT $2",
+            ))
+            .bind(channel_id)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?
+        }
+    };
+
+    rows.into_iter().map(|row| row.decrypt(keyring)).collect()
+}

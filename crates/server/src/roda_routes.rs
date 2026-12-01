@@ -21,6 +21,7 @@ use time::Duration;
 use uuid::Uuid;
 
 use crate::auth_routes::{client_key, AuthUser};
+use crate::hub::{CallEventPayload, Event};
 use crate::limiter::Rule;
 use crate::AppState;
 
@@ -139,6 +140,11 @@ struct RodaDto {
     member_count: i64,
     role: String,
     calls: Vec<CallDto>,
+    /// Messages in this roda newer than the caller's read pointer, sent by someone else.
+    /// `0` for a roda the caller just created (no history exists yet) and, for now, for
+    /// every conversion that doesn't go through [`roda_dto_with_unread`] (documented
+    /// deviation; see the task report).
+    unread: i64,
 }
 
 impl From<Roda> for RodaDto {
@@ -151,8 +157,23 @@ impl From<Roda> for RodaDto {
             member_count: r.member_count,
             role: r.role,
             calls: r.calls.into_iter().map(CallDto::from).collect(),
+            unread: 0,
         }
     }
+}
+
+/// Builds a [`RodaDto`] with its real `unread` count for `user_id`, per the plan's "`GET
+/// /rodas` now also carries `unread`" requirement.
+async fn roda_dto_with_unread(
+    pool: &sqlx::PgPool,
+    roda: Roda,
+    user_id: Uuid,
+) -> Result<RodaDto, RepoError> {
+    let channel_id = roda.channel_id;
+    let unread = rodas::unread_count(pool, channel_id, user_id).await?;
+    let mut dto = RodaDto::from(roda);
+    dto.unread = unread;
+    Ok(dto)
 }
 
 #[derive(Debug, Serialize)]
@@ -175,6 +196,16 @@ impl From<Member> for MemberDto {
             avatar_key: m.avatar_key,
         }
     }
+}
+
+/// Member user ids of a (live) roda, for publishing an [`Event`] to its current
+/// members. Returns an empty list (rather than an error) on a lookup failure, since a
+/// failed fan-out must never fail an HTTP response that otherwise already succeeded.
+pub(crate) async fn member_ids(pool: &sqlx::PgPool, roda_id: Uuid) -> Vec<Uuid> {
+    rodas::list_members(pool, roda_id)
+        .await
+        .map(|members| members.into_iter().map(|m| m.user_id).collect())
+        .unwrap_or_default()
 }
 
 /// `true` when `roda` exists and is not soft-deleted. Lets handlers tell "not a member"
@@ -248,7 +279,16 @@ async fn create_roda(
 
 async fn list_rodas(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
     match rodas::list_rodas(&state.pool, user.user_id).await {
-        Ok(list) => Json(list.into_iter().map(RodaDto::from).collect::<Vec<_>>()).into_response(),
+        Ok(list) => {
+            let mut dtos = Vec::with_capacity(list.len());
+            for roda in list {
+                match roda_dto_with_unread(&state.pool, roda, user.user_id).await {
+                    Ok(dto) => dtos.push(dto),
+                    Err(err) => return repo_error(err),
+                }
+            }
+            Json(dtos).into_response()
+        }
         Err(err) => repo_error(err),
     }
 }
@@ -281,7 +321,17 @@ async fn add_call(
     }
 
     match rodas::add_call(&state.pool, roda_id, user.user_id, name).await {
-        Ok(call) => (StatusCode::CREATED, Json(CallDto::from(call))).into_response(),
+        Ok(call) => {
+            let recipients = member_ids(&state.pool, roda_id).await;
+            state.hub.publish_to(
+                &recipients,
+                Event::CallAdded {
+                    roda_id,
+                    call: CallEventPayload::from(call.clone()),
+                },
+            );
+            (StatusCode::CREATED, Json(CallDto::from(call))).into_response()
+        }
         Err(err) => repo_error(err),
     }
 }
@@ -297,7 +347,13 @@ async fn remove_call(
     };
 
     match rodas::remove_call(&state.pool, call_id, user.user_id).await {
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Ok(roda_id) => {
+            let recipients = member_ids(&state.pool, roda_id).await;
+            state
+                .hub
+                .publish_to(&recipients, Event::CallRemoved { roda_id, call_id });
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(err) => repo_error(err),
     }
 }
@@ -337,8 +393,17 @@ async fn delete_roda(
         return *resp;
     }
 
+    // Captured before the delete so the event still reaches every member who was in the
+    // roda the instant before it stopped existing.
+    let recipients = member_ids(&state.pool, roda_id).await;
+
     match rodas::delete_roda(&state.pool, roda_id, user.user_id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            state
+                .hub
+                .publish_to(&recipients, Event::RodaDeleted { roda_id });
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(err) => repo_error(err),
     }
 }
@@ -356,8 +421,23 @@ async fn leave_roda(
         return *resp;
     }
 
+    // Captured before leaving so the leaver themselves is still included: per the plan,
+    // `MemberLeft` must also reach the leaving user's own other sessions so their UI
+    // closes the roda view (the alternative -- excluding them -- would require a second,
+    // leaver-only notification instead).
+    let recipients = member_ids(&state.pool, roda_id).await;
+
     match rodas::leave_roda(&state.pool, roda_id, user.user_id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            state.hub.publish_to(
+                &recipients,
+                Event::MemberLeft {
+                    roda_id,
+                    user_id: user.user_id,
+                },
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(err) => repo_error(err),
     }
 }
@@ -444,7 +524,32 @@ async fn redeem_invite(
     Path(code): Path<String>,
 ) -> Response {
     match rodas::redeem_invite(&state.pool, &code, user.user_id).await {
-        Ok(roda) => Json(RodaDto::from(roda)).into_response(),
+        Ok(roda) => {
+            // Looked up post-join so the event carries the username, which `AuthUser`
+            // doesn't itself hold; also serves to list the recipients.
+            let members = rodas::list_members(&state.pool, roda.id)
+                .await
+                .unwrap_or_default();
+            if let Some(joined) = members.iter().find(|m| m.user_id == user.user_id) {
+                let recipients: Vec<Uuid> = members
+                    .iter()
+                    .map(|m| m.user_id)
+                    .filter(|&id| id != user.user_id)
+                    .collect();
+                state.hub.publish_to(
+                    &recipients,
+                    Event::MemberJoined {
+                        roda_id: roda.id,
+                        user_id: user.user_id,
+                        username: joined.username.clone(),
+                    },
+                );
+            }
+            match roda_dto_with_unread(&state.pool, roda, user.user_id).await {
+                Ok(dto) => Json(dto).into_response(),
+                Err(err) => repo_error(err),
+            }
+        }
         Err(err) => invite_error(err),
     }
 }
@@ -515,6 +620,16 @@ async fn invite_user(
 
     match rodas::invite_user(&state.pool, roda_id, user.user_id, username).await {
         Ok(invitation) => {
+            state.hub.publish_to(
+                &[invitation.invitee_id],
+                Event::InvitationReceived {
+                    id: invitation.id,
+                    roda_id: invitation.roda_id,
+                    roda_name: invitation.roda_name.clone(),
+                    invited_by: invitation.invited_by,
+                    invited_by_name: invitation.invited_by_name.clone(),
+                },
+            );
             (StatusCode::CREATED, Json(InvitationDto::from(invitation))).into_response()
         }
         Err(err) => invite_error(err),
@@ -545,7 +660,34 @@ async fn respond_invitation(
     };
 
     match rodas::respond_invitation(&state.pool, id, user.user_id, accept).await {
-        Ok(Some(roda)) => Json(RodaDto::from(roda)).into_response(),
+        Ok(Some(roda)) => {
+            if accept {
+                // Looked up post-join, same rationale as `redeem_invite`: `AuthUser`
+                // doesn't carry the username, and this call also gives the recipient list.
+                let members = rodas::list_members(&state.pool, roda.id)
+                    .await
+                    .unwrap_or_default();
+                if let Some(joined) = members.iter().find(|m| m.user_id == user.user_id) {
+                    let recipients: Vec<Uuid> = members
+                        .iter()
+                        .map(|m| m.user_id)
+                        .filter(|&id| id != user.user_id)
+                        .collect();
+                    state.hub.publish_to(
+                        &recipients,
+                        Event::MemberJoined {
+                            roda_id: roda.id,
+                            user_id: user.user_id,
+                            username: joined.username.clone(),
+                        },
+                    );
+                }
+            }
+            match roda_dto_with_unread(&state.pool, roda, user.user_id).await {
+                Ok(dto) => Json(dto).into_response(),
+                Err(err) => repo_error(err),
+            }
+        }
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => invite_error(err),
     }

@@ -55,7 +55,7 @@ fn app_with_avatar_dir(pool: PgPool, dir: PathBuf) -> Router {
         pool,
         keyring: test_keyring(),
         config: test_config(),
-        hub: Hub,
+        hub: Hub::default(),
         limiter: Limiter::new(),
         avatar_store: server::avatar::AvatarStore::new(dir).expect("avatar dir should open"),
         presence: server::presence::PresenceCache::default(),

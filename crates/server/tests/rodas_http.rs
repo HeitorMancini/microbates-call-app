@@ -47,7 +47,7 @@ fn app(pool: PgPool) -> Router {
         pool,
         keyring: test_keyring(),
         config: test_config(),
-        hub: Hub,
+        hub: Hub::default(),
         limiter: Limiter::new(),
         avatar_store: common::test_avatar_store(),
         presence: server::presence::PresenceCache::default(),

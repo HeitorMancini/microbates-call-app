@@ -363,3 +363,100 @@ async fn send_updates_channel_last_message() {
     assert_eq!(last_message_id, Some(sent.id));
     assert!(last_message_at.is_some());
 }
+
+#[tokio::test]
+async fn list_with_senders_carries_display_name_and_excludes_deleted() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let keyring = test_keyring();
+    let channel_id = create_channel(&pool).await;
+    let sender_id = create_user(&pool, "judy").await;
+    sqlx::query("INSERT INTO user_profiles (user_id, display_name) VALUES ($1, $2)")
+        .bind(sender_id)
+        .bind("Judy J.")
+        .execute(&pool)
+        .await
+        .expect("failed to insert test user profile");
+
+    let kept = messages::send_message(
+        &pool,
+        &keyring,
+        channel_id,
+        sender_id,
+        Some("hello"),
+        None,
+        None,
+    )
+    .await
+    .expect("send_message should succeed");
+    let removed = messages::send_message(
+        &pool,
+        &keyring,
+        channel_id,
+        sender_id,
+        Some("gone"),
+        None,
+        None,
+    )
+    .await
+    .expect("send_message should succeed");
+    messages::delete_message(&pool, removed.id)
+        .await
+        .expect("delete_message should succeed");
+
+    let listed = messages::list_with_senders(&pool, &keyring, channel_id, None, 10)
+        .await
+        .expect("list_with_senders should succeed");
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].message.id, kept.id);
+    assert_eq!(listed[0].sender_display_name.as_deref(), Some("Judy J."));
+}
+
+#[tokio::test]
+async fn message_owner_hides_deleted_and_unknown_messages() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let keyring = test_keyring();
+    let channel_id = create_channel(&pool).await;
+    let sender_id = create_user(&pool, "karl").await;
+
+    let sent = messages::send_message(
+        &pool,
+        &keyring,
+        channel_id,
+        sender_id,
+        Some("hi"),
+        None,
+        None,
+    )
+    .await
+    .expect("send_message should succeed");
+
+    let owner = messages::message_owner(&pool, sent.id)
+        .await
+        .expect("message_owner should succeed")
+        .expect("message should be found");
+    assert_eq!(owner, (channel_id, Some(sender_id)));
+
+    assert_eq!(
+        messages::message_owner(&pool, Uuid::now_v7())
+            .await
+            .expect("message_owner should succeed"),
+        None,
+        "an unknown message id must look identical to a deleted one"
+    );
+
+    messages::delete_message(&pool, sent.id)
+        .await
+        .expect("delete_message should succeed");
+    assert_eq!(
+        messages::message_owner(&pool, sent.id)
+            .await
+            .expect("message_owner should succeed"),
+        None,
+        "a soft-deleted message must no longer be resolvable by message_owner"
+    );
+}

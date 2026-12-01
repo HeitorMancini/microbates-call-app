@@ -4,17 +4,21 @@
 pub mod auth_routes;
 pub mod avatar;
 pub mod config;
+pub mod hub;
 pub mod jwt;
 pub mod limiter;
 pub mod livekit;
+pub mod message_routes;
 pub mod presence;
 pub mod profile_routes;
 pub mod roda_routes;
 pub mod token_route;
+pub mod ws;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::{MatchedPath, Request};
 use axum::routing::get;
 use axum::Router;
 use chat_store::keyring::Keyring;
@@ -24,12 +28,8 @@ use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 pub use config::{Config, ConfigError};
+pub use hub::Hub;
 pub use limiter::{Limiter, Rule};
-
-/// WebSocket/room fan-out hub. Stubbed until Task 5 fills it in; held here now so
-/// `AppState`'s shape does not change when that task lands.
-#[derive(Clone, Default)]
-pub struct Hub;
 
 pub struct AppState {
     pub pool: PgPool,
@@ -50,15 +50,31 @@ pub fn build_app(state: AppState) -> Router {
         .allow_methods(Any)
         .allow_headers(Any);
 
+    // `GET /ws?token=<jwt>` carries its access token in the query string, so the span
+    // built for every request must record only the matched route path -- never the full
+    // URI/query -- or a raised log level (e.g. `RUST_LOG=debug`/`tower_http=debug`) could
+    // print a live JWT. `DefaultMakeSpan` (what `TraceLayer::new_for_http()` uses) records
+    // the full URI including its query string, so it is replaced here.
+    let trace = TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+        let path = req
+            .extensions()
+            .get::<MatchedPath>()
+            .map(MatchedPath::as_str)
+            .unwrap_or_else(|| req.uri().path());
+        tracing::info_span!("request", method = %req.method(), path)
+    });
+
     Router::new()
         .route("/health", get(health))
         .merge(auth_routes::router())
         .merge(token_route::router())
         .merge(roda_routes::router())
+        .merge(message_routes::router())
+        .merge(ws::router())
         .merge(profile_routes::router())
         .merge(presence::router())
         .layer(cors)
-        .layer(TraceLayer::new_for_http())
+        .layer(trace)
         .with_state(Arc::new(state))
 }
 

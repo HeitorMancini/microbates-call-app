@@ -782,6 +782,68 @@ async fn unread_counts_after_last_read_and_never_moves_backwards() {
     assert_eq!(unread, 0);
 }
 
+#[tokio::test]
+async fn unread_count_excludes_own_messages() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let owner = create_user(&pool, "dina").await;
+    let roda = rodas::create_roda(&pool, owner, "Turma")
+        .await
+        .expect("create_roda should succeed");
+
+    let keyring = test_keyring();
+    messages::send_message(
+        &pool,
+        &keyring,
+        roda.channel_id,
+        owner,
+        Some("hi, this is me"),
+        None,
+        None,
+    )
+    .await
+    .expect("send_message should succeed");
+
+    let unread = rodas::unread_count(&pool, roda.channel_id, owner)
+        .await
+        .expect("unread_count should succeed");
+    assert_eq!(
+        unread, 0,
+        "a user's own sent messages must never count toward their own unread total"
+    );
+}
+
+#[tokio::test]
+async fn channel_id_and_roda_id_lookups_round_trip() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let owner = create_user(&pool, "erik").await;
+    let roda = rodas::create_roda(&pool, owner, "Turma")
+        .await
+        .expect("create_roda should succeed");
+
+    let channel_id = rodas::channel_id_for_roda(&pool, roda.id)
+        .await
+        .expect("channel_id_for_roda should succeed")
+        .expect("roda should have a channel");
+    assert_eq!(channel_id, roda.channel_id);
+
+    let roda_id = rodas::roda_id_for_channel(&pool, roda.channel_id)
+        .await
+        .expect("roda_id_for_channel should succeed")
+        .expect("channel should belong to the roda");
+    assert_eq!(roda_id, roda.id);
+
+    assert_eq!(
+        rodas::channel_id_for_roda(&pool, Uuid::now_v7())
+            .await
+            .expect("channel_id_for_roda should succeed"),
+        None
+    );
+}
+
 /// Fixed test keyring: one HMAC key and one data key (version 1). Mirrors `messages.rs`'s
 /// test helper, needed here only to post messages for the unread-count test.
 fn test_keyring() -> chat_store::keyring::Keyring {

@@ -1,8 +1,13 @@
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use thiserror::Error;
 
 pub const DEFAULT_BIND: &str = "127.0.0.1:7890";
+
+/// Default interval the `/ws` connection handler polls `session_is_active` at, when
+/// `WS_SESSION_POLL_SECS` is unset.
+pub const DEFAULT_WS_SESSION_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Default base URL invite links are built from, when `PUBLIC_APP_URL` is unset.
 pub const DEFAULT_PUBLIC_APP_URL: &str = "https://chat.microbates.com";
@@ -46,6 +51,11 @@ pub struct Config {
     pub public_app_url: String,
     /// Directory avatar files are stored under. Defaults to [`DEFAULT_AVATAR_DIR`].
     pub avatar_dir: String,
+    /// How often an open `/ws` connection re-checks `session_is_active` to notice a
+    /// revoked/expired session and close with `4002`. Defaults to
+    /// [`DEFAULT_WS_SESSION_POLL_INTERVAL`] (30 s); overridable (down to sub-second) so
+    /// tests don't have to sleep 30 real seconds to exercise that close path.
+    pub ws_session_poll_interval: Duration,
 }
 
 impl std::fmt::Debug for Config {
@@ -61,6 +71,7 @@ impl std::fmt::Debug for Config {
             .field("trust_forwarded_for", &self.trust_forwarded_for)
             .field("public_app_url", &self.public_app_url)
             .field("avatar_dir", &self.avatar_dir)
+            .field("ws_session_poll_interval", &self.ws_session_poll_interval)
             .finish()
     }
 }
@@ -134,6 +145,23 @@ impl Config {
 
         let avatar_dir = get("AVATAR_DIR").unwrap_or_else(|| DEFAULT_AVATAR_DIR.to_owned());
 
+        let ws_session_poll_interval = match get("WS_SESSION_POLL_SECS") {
+            Some(raw) => {
+                let secs: f64 = raw.parse().map_err(|_| ConfigError::Invalid {
+                    name: "WS_SESSION_POLL_SECS",
+                    reason: "must be a number of seconds".to_owned(),
+                })?;
+                if !secs.is_finite() || secs <= 0.0 {
+                    return Err(ConfigError::Invalid {
+                        name: "WS_SESSION_POLL_SECS",
+                        reason: "must be positive".to_owned(),
+                    });
+                }
+                Duration::from_secs_f64(secs)
+            }
+            None => DEFAULT_WS_SESSION_POLL_INTERVAL,
+        };
+
         Ok(Self {
             database_url,
             jwt_secret,
@@ -145,6 +173,7 @@ impl Config {
             trust_forwarded_for,
             public_app_url,
             avatar_dir,
+            ws_session_poll_interval,
         })
     }
 }
@@ -177,6 +206,31 @@ mod tests {
         assert!(!cfg.trust_forwarded_for);
         assert_eq!(cfg.public_app_url, DEFAULT_PUBLIC_APP_URL);
         assert_eq!(cfg.avatar_dir, DEFAULT_AVATAR_DIR);
+        assert_eq!(
+            cfg.ws_session_poll_interval,
+            DEFAULT_WS_SESSION_POLL_INTERVAL
+        );
+    }
+
+    #[test]
+    fn explicit_ws_session_poll_secs_overrides_default() {
+        let mut vars = base_vars();
+        vars.insert("WS_SESSION_POLL_SECS", "0.25");
+        let cfg = Config::from_lookup(lookup(vars)).unwrap();
+        assert_eq!(cfg.ws_session_poll_interval, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn non_numeric_ws_session_poll_secs_is_an_error() {
+        let mut vars = base_vars();
+        vars.insert("WS_SESSION_POLL_SECS", "soon");
+        assert!(matches!(
+            Config::from_lookup(lookup(vars)).unwrap_err(),
+            ConfigError::Invalid {
+                name: "WS_SESSION_POLL_SECS",
+                ..
+            }
+        ));
     }
 
     #[test]

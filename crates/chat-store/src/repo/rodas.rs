@@ -992,7 +992,8 @@ pub async fn mark_read(
 }
 
 /// Counts messages in `channel` newer than `user`'s last read pointer (or all live
-/// messages, if they have never read any).
+/// messages, if they have never read any), sent by someone other than `user` -- a
+/// member's own messages never count toward their own unread badge.
 pub async fn unread_count(pool: &PgPool, channel: Uuid, user: Uuid) -> Result<i64, RepoError> {
     let last_read: Option<Uuid> = sqlx::query_scalar(
         "SELECT last_read_message_id FROM channel_members WHERE channel_id = $1 AND user_id = $2",
@@ -1005,12 +1006,39 @@ pub async fn unread_count(pool: &PgPool, channel: Uuid, user: Uuid) -> Result<i6
 
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM messages WHERE channel_id = $1 AND deleted_at IS NULL \
-         AND ($2::uuid IS NULL OR id > $2)",
+         AND ($2::uuid IS NULL OR id > $2) AND sender_id IS DISTINCT FROM $3",
     )
     .bind(channel)
     .bind(last_read)
+    .bind(user)
     .fetch_one(pool)
     .await?;
 
     Ok(count)
+}
+
+/// Returns the text channel id for a (live) roda, or `None` if it doesn't exist or is
+/// soft-deleted.
+pub async fn channel_id_for_roda(pool: &PgPool, roda_id: Uuid) -> Result<Option<Uuid>, RepoError> {
+    let channel_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT channel_id FROM rodas WHERE id = $1 AND deleted_at IS NULL")
+            .bind(roda_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(channel_id)
+}
+
+/// Reverse lookup of [`channel_id_for_roda`]: the (live) roda a text channel belongs to,
+/// or `None` if the roda doesn't exist / is soft-deleted. Used to resolve which roda a
+/// message's membership/events apply to, given only its `channel_id`.
+pub async fn roda_id_for_channel(
+    pool: &PgPool,
+    channel_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    let roda_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM rodas WHERE channel_id = $1 AND deleted_at IS NULL")
+            .bind(channel_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(roda_id)
 }

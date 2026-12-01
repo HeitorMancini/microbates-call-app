@@ -24,6 +24,8 @@ pub enum Rule {
     AvatarUpload,
     /// A `GET /presence` aggregate request, keyed by the caller's user id.
     Presence,
+    /// Sending a message (`POST /rodas/{id}/messages`), keyed by the caller's user id.
+    SendMessage,
 }
 
 impl Rule {
@@ -34,6 +36,7 @@ impl Rule {
             Rule::UsernameLookup => 30,
             Rule::AvatarUpload => 10,
             Rule::Presence => 60,
+            Rule::SendMessage => 30,
         }
     }
 
@@ -44,6 +47,7 @@ impl Rule {
             Rule::UsernameLookup => Duration::from_secs(60),
             Rule::AvatarUpload => Duration::from_secs(60 * 60),
             Rule::Presence => Duration::from_secs(60),
+            Rule::SendMessage => Duration::from_secs(60),
         }
     }
 }
@@ -144,6 +148,15 @@ mod tests {
             assert!(limiter.check("user-1", Rule::Presence));
         }
         assert!(!limiter.check("user-1", Rule::Presence));
+    }
+
+    #[test]
+    fn send_message_limit_is_thirty_per_minute() {
+        let limiter = Limiter::new();
+        for _ in 0..30 {
+            assert!(limiter.check("user-1", Rule::SendMessage));
+        }
+        assert!(!limiter.check("user-1", Rule::SendMessage));
     }
 
     #[test]
