@@ -3,6 +3,10 @@
 #   docker build -f crates/server/Dockerfile -t sheeshcord-server .
 FROM rust:1-slim-bookworm AS build
 WORKDIR /src
+# aws-lc-sys (rustls, via reqwest) compiles C: needs cmake, make and a C++ compiler.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake make g++ \
+    && rm -rf /var/lib/apt/lists/*
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

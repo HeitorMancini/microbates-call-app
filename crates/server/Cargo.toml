@@ -18,7 +18,7 @@ axum = { version = "0.8", features = ["ws"] }
 chat-store = { path = "../chat-store" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "macros"] }
