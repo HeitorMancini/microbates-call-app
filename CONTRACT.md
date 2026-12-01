@@ -9,9 +9,11 @@ presença — não existe mais um "token-server" de senha única.
 ## Servidor de contas (HTTP, Axum; porta padrão `8080`, ver `Config`)
 
 Toda resposta de erro é `{"error": string}`. Rotas autenticadas (todas exceto
-`/auth/register`, `/auth/login`, `/auth/refresh`, `GET /invites/{code}`) exigem
+`/auth/register`, `/auth/login`, `/auth/refresh`) exigem
 `Authorization: Bearer <access_token>`; um token ausente/inválido/expirado ou sessão
 revogada responde `401 {"error":"não autorizado"}` (exceção: `/token`, ver abaixo).
+`GET /invites/{code}` também exige um token válido, mas de **qualquer** usuário
+autenticado (não precisa já ser membro da roda) — é só a prévia antes de entrar.
 
 ### `/auth/*`, `/me` — contas e sessão
 - `POST /auth/register` body `{username, email, password}` -> `201 {accessToken,

@@ -19,14 +19,21 @@
   let preview = $state<{ rodaName: string; memberCount: number } | null>(null);
   let erro = $state<string | null>(null);
   let aceitando = $state(false);
+  /** Preenchido quando o 409 "já é membro" vem do redeem: avisa antes de abrir a roda. */
+  let aviso = $state<string | null>(null);
   let botaoAceitar: HTMLButtonElement | undefined = $state();
+  let botaoContinuar: HTMLButtonElement | undefined = $state();
 
   $effect(() => {
     void carregar();
   });
 
   $effect(() => {
-    if (!carregando && preview) botaoAceitar?.focus();
+    if (!carregando && preview && !aviso) botaoAceitar?.focus();
+  });
+
+  $effect(() => {
+    if (aviso) botaoContinuar?.focus();
   });
 
   async function carregar() {
@@ -42,8 +49,19 @@
     aceitando = true;
     const res = await rodas.acceptInviteCode(code);
     aceitando = false;
-    if (res.ok) ondone(true);
-    else erro = rodas.error ?? 'Não foi possível entrar na roda.';
+    if (!res.ok) {
+      erro = rodas.error ?? 'Não foi possível entrar na roda.';
+      return;
+    }
+    if (res.alreadyMember) {
+      aviso = `Você já faz parte da roda ${preview?.rodaName ?? ''}.`;
+      return;
+    }
+    ondone(true);
+  }
+
+  function continuar() {
+    ondone(true);
   }
 
   function recusar() {
@@ -64,6 +82,13 @@
       <p class="falha" role="alert">{erro}</p>
       <div class="acoes">
         <button type="button" class="botao botao-primario" onclick={recusar}>Entendi</button>
+      </div>
+    {:else if aviso}
+      <p class="status" role="status">{aviso}</p>
+      <div class="acoes">
+        <button bind:this={botaoContinuar} type="button" class="botao botao-primario" onclick={continuar}>
+          Continuar
+        </button>
       </div>
     {:else if preview}
       <p class="pergunta">Entrar na roda <strong>{preview.rodaName}</strong>?</p>
