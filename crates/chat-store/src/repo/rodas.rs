@@ -406,6 +406,25 @@ pub async fn get_member_role(
     Ok(role)
 }
 
+/// `true` if `a` and `b` are both (live) members of at least one common, non-deleted
+/// roda (order-independent; `a == b` is always `true` provided `a` is a member of any
+/// roda). Used to gate avatar visibility to roda-mates (and the owner, checked
+/// separately by the caller).
+pub async fn shares_roda(pool: &PgPool, a: Uuid, b: Uuid) -> Result<bool, RepoError> {
+    let found: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM roda_members rm1 \
+         JOIN roda_members rm2 ON rm2.roda_id = rm1.roda_id \
+         JOIN rodas r ON r.id = rm1.roda_id \
+         WHERE rm1.user_id = $1 AND rm2.user_id = $2 AND r.deleted_at IS NULL \
+         LIMIT 1",
+    )
+    .bind(a)
+    .bind(b)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
+}
+
 /// Lists a (live) roda's members -- username, display name, role and avatar key -- for
 /// the member list endpoint. Excludes soft-deleted users. Never reads `email*` columns.
 pub async fn list_members(pool: &PgPool, roda: Uuid) -> Result<Vec<Member>, RepoError> {

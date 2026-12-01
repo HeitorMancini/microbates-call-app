@@ -265,15 +265,6 @@ async fn logout(State(state): State<Arc<AppState>>, user: AuthUser) -> Response 
     }
 }
 
-#[derive(Debug, sqlx::FromRow)]
-struct MeRow {
-    id: Uuid,
-    username: String,
-    display_name: String,
-    accent_color: Option<String>,
-    avatar_url: Option<String>,
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MeResponse {
@@ -284,28 +275,39 @@ struct MeResponse {
     has_avatar: bool,
 }
 
-async fn me(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
-    let row = sqlx::query_as::<_, MeRow>(
-        "SELECT u.id, u.username, p.display_name, p.accent_color, p.avatar_url \
-         FROM users u JOIN user_profiles p ON p.user_id = u.id \
-         WHERE u.id = $1 AND u.deleted_at IS NULL",
-    )
-    .bind(user.user_id)
-    .fetch_optional(&state.pool)
-    .await;
+/// Builds the `GET /me` response shape for `user_id`, reading the username from `users`
+/// and the rest from [`chat_store::repo::profiles`] (centralizing that query rather than
+/// duplicating it here and in `profile_routes`). Shared with `profile_routes` so every
+/// handler that mutates the profile (`PATCH /me`, avatar upload/delete) returns exactly
+/// this same shape afterwards.
+pub(crate) async fn build_me_response(pool: &sqlx::PgPool, user_id: Uuid) -> Response {
+    let username: Result<Option<String>, sqlx::Error> =
+        sqlx::query_scalar("SELECT username FROM users WHERE id = $1 AND deleted_at IS NULL")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await;
+    let username = match username {
+        Ok(Some(username)) => username,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "not found"),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+    };
 
-    match row {
-        Ok(Some(row)) => Json(MeResponse {
-            id: row.id,
-            username: row.username,
-            display_name: row.display_name,
-            accent_color: row.accent_color,
-            has_avatar: row.avatar_url.is_some(),
+    match chat_store::repo::profiles::get_profile(pool, user_id).await {
+        Ok(profile) => Json(MeResponse {
+            id: user_id,
+            username,
+            display_name: profile.display_name,
+            accent_color: profile.accent_color,
+            has_avatar: profile.avatar_key.is_some(),
         })
         .into_response(),
-        Ok(None) => error(StatusCode::NOT_FOUND, "not found"),
+        Err(chat_store::repo::RepoError::NotFound) => error(StatusCode::NOT_FOUND, "not found"),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
+}
+
+async fn me(State(state): State<Arc<AppState>>, user: AuthUser) -> Response {
+    build_me_response(&state.pool, user.user_id).await
 }
 
 /// Authenticated-user extractor: parses the `Authorization: Bearer <jwt>` header, verifies

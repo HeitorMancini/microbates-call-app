@@ -7,6 +7,9 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:7890";
 /// Default base URL invite links are built from, when `PUBLIC_APP_URL` is unset.
 pub const DEFAULT_PUBLIC_APP_URL: &str = "https://chat.microbates.com";
 
+/// Default directory avatar files are stored under, when `AVATAR_DIR` is unset.
+pub const DEFAULT_AVATAR_DIR: &str = "/data/avatars";
+
 /// Minimum length (in bytes) required for `JWT_SECRET`, matching the HS256 key-size
 /// guidance in RFC 7518 §3.2 (at least 256 bits).
 pub const MIN_JWT_SECRET_LEN: usize = 32;
@@ -41,6 +44,8 @@ pub struct Config {
     /// Defaults to [`DEFAULT_PUBLIC_APP_URL`]; any trailing slash is stripped so the
     /// link is never built with a doubled `//`.
     pub public_app_url: String,
+    /// Directory avatar files are stored under. Defaults to [`DEFAULT_AVATAR_DIR`].
+    pub avatar_dir: String,
 }
 
 impl std::fmt::Debug for Config {
@@ -55,6 +60,7 @@ impl std::fmt::Debug for Config {
             .field("bind", &self.bind)
             .field("trust_forwarded_for", &self.trust_forwarded_for)
             .field("public_app_url", &self.public_app_url)
+            .field("avatar_dir", &self.avatar_dir)
             .finish()
     }
 }
@@ -126,6 +132,8 @@ impl Config {
             .trim_end_matches('/')
             .to_owned();
 
+        let avatar_dir = get("AVATAR_DIR").unwrap_or_else(|| DEFAULT_AVATAR_DIR.to_owned());
+
         Ok(Self {
             database_url,
             jwt_secret,
@@ -136,6 +144,7 @@ impl Config {
             bind,
             trust_forwarded_for,
             public_app_url,
+            avatar_dir,
         })
     }
 }
@@ -167,6 +176,15 @@ mod tests {
         assert_eq!(cfg.livekit_api_url, "https://lk.example.com");
         assert!(!cfg.trust_forwarded_for);
         assert_eq!(cfg.public_app_url, DEFAULT_PUBLIC_APP_URL);
+        assert_eq!(cfg.avatar_dir, DEFAULT_AVATAR_DIR);
+    }
+
+    #[test]
+    fn explicit_avatar_dir_overrides_default() {
+        let mut vars = base_vars();
+        vars.insert("AVATAR_DIR", "/tmp/avatars");
+        let cfg = Config::from_lookup(lookup(vars)).unwrap();
+        assert_eq!(cfg.avatar_dir, "/tmp/avatars");
     }
 
     #[test]

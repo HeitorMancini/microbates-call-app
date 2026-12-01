@@ -2,6 +2,7 @@
 //! `chat-store` schema.
 
 pub mod messages;
+pub mod profiles;
 pub mod rodas;
 pub mod users;
 
@@ -31,6 +32,11 @@ pub enum RepoError {
     LastCall,
     #[error("the owner cannot leave their own roda")]
     OwnerCannotLeave,
+    /// A profile field failed validation (`displayName` 1-64 chars, `accentColor` either
+    /// absent/null or `#rrggbb`). The payload is the field name, for the API layer's error
+    /// message; never carries the (potentially attacker-controlled) value itself.
+    #[error("invalid {0}")]
+    Invalid(&'static str),
 }
 
 /// Maps a unique-violation (SQLSTATE 23505) on one of the `users` table's partial unique

@@ -84,6 +84,7 @@ fn repo_error(err: RepoError) -> Response {
         RepoError::DuplicateEmail | RepoError::DuplicateUsername => {
             error(StatusCode::CONFLICT, "conflito")
         }
+        RepoError::Invalid(field) => error(StatusCode::BAD_REQUEST, format!("{field} inválido")),
     }
 }
 

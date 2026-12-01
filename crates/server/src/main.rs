@@ -54,12 +54,21 @@ async fn main() {
     };
     tracing::info!(bind = %config.bind, "server listening");
 
+    let avatar_store = match server::avatar::AvatarStore::new(&config.avatar_dir) {
+        Ok(store) => store,
+        Err(e) => {
+            tracing::error!(dir = %config.avatar_dir, "failed to open avatar dir: {e}");
+            std::process::exit(1);
+        }
+    };
+
     let state = AppState {
         pool,
         keyring,
         config,
         hub: Hub,
         limiter: Limiter::new(),
+        avatar_store,
     };
 
     let shutdown = async {

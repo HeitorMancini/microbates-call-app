@@ -2,6 +2,17 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Executor, PgPool};
 use std::str::FromStr;
 
+/// Opens a fresh temp-directory-backed `AvatarStore` for a test's `AppState`. Each call
+/// gets its own directory (named after a fresh UUID) so concurrent tests never collide.
+/// Not every test binary that includes this `common` module calls it (e.g. `profile_http`
+/// builds its own `AvatarStore` directly so it can inspect the directory), so it is
+/// allowed to go unused from any single target's point of view.
+#[allow(dead_code)]
+pub fn test_avatar_store() -> server::avatar::AvatarStore {
+    let dir = std::env::temp_dir().join(format!("server-test-avatars-{}", uuid::Uuid::new_v4()));
+    server::avatar::AvatarStore::new(dir).expect("failed to create temp avatar dir")
+}
+
 /// Connects to `TEST_DATABASE_URL`, creates a fresh randomly-named schema, points every
 /// connection's `search_path` at it, runs `chat-store`'s migrations inside it, and returns
 /// the pool. Returns `None` (after printing a note) when `TEST_DATABASE_URL` is unset, so
