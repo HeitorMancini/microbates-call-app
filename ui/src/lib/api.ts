@@ -22,8 +22,7 @@ export function createTauriBackend(): Backend {
 
   return {
     kind: 'tauri',
-    joinRoom: ({ serverUrl, room, name, password }) =>
-      invoke('join_room', { serverUrl, room, name, password: password ?? '' }),
+    joinRoom: ({ serverUrl, room, accessToken }) => invoke('join_room', { serverUrl, room, accessToken }),
     leaveRoom: () => invoke('leave_room'),
     setMuted: (muted) => invoke('set_muted', { muted }),
     setDeafened: (deafened) => invoke('set_deafened', { deafened }),

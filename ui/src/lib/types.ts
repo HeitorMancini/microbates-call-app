@@ -73,18 +73,104 @@ export interface ViewerCredentials {
 
 export interface JoinParams {
   serverUrl: string;
+  /** `call.id` (uuid), nunca um nome livre — ver CONTRACT.md `/token`. */
   room: string;
-  name: string;
-  /** Senha do grupo exigida pelo servidor (vazia se o servidor não pede). */
-  password?: string;
+  /** Access token da conta logada; nunca nome/senha (ver `JoinParams` do Rust). */
+  accessToken: string;
 }
 
-/** Servidor e sala fixos: a tela de entrada pede só nome e senha. */
+/** Endereço padrão do servidor de contas (`crates/server`). */
 export const DEFAULT_SERVER_URL = 'wss://live.microbates.com:8443';
-export const DEFAULT_ROOM = 'Call 1';
 
-/** Salas disponíveis para troca sem sair da call. */
-export const SALAS: readonly string[] = ['Call 1', 'Call 2', 'Call 3'];
+// --- Contas e rodas (CONTRACT.md: `/auth/*`, `/me`, `/rodas*`, `/invites*`, `/invitations*`) ---
+
+/** `GET /me`/`PATCH /me` etc. — perfil da conta logada. */
+export interface AccountUser {
+  id: string;
+  username: string;
+  displayName: string;
+  accentColor: string | null;
+  hasAvatar: boolean;
+}
+
+/** `CallDto`: uma chamada de voz de uma roda (sala LiveKit `call-<id>`). */
+export interface Call {
+  id: string;
+  rodaId: string;
+  name: string;
+  position: number;
+}
+
+/** `RodaDto`. */
+export interface Roda {
+  id: string;
+  name: string;
+  ownerId: string;
+  channelId: string;
+  memberCount: number;
+  role: string;
+  calls: Call[];
+  unread: number;
+}
+
+/** `MemberDto`. */
+export interface Member {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: string;
+  avatarKey: string | null;
+}
+
+/** `InvitationDto`: convite direto por nome de usuário. */
+export interface Invitation {
+  id: string;
+  rodaId: string;
+  rodaName: string;
+  inviteeId: string;
+  invitedBy: string;
+  invitedByName: string;
+  status: string;
+}
+
+/** Resposta de `POST /rodas/{id}/invites` (link de convite). */
+export interface InviteLink {
+  code: string;
+  link: string;
+  expiresAt: string;
+}
+
+/** Resposta de `GET /invites/{code}` (prévia antes de entrar). */
+export interface InvitePreview {
+  rodaName: string;
+  memberCount: number;
+}
+
+/** `ParticipantDto` de presença: quem está numa chamada agora (sem estado de fala). */
+export interface PresenceParticipant {
+  userId: string;
+  displayName: string;
+  avatarKey: string | null;
+}
+
+/** `CallPresenceDto`. */
+export interface CallPresence {
+  callId: string;
+  participants: PresenceParticipant[];
+}
+
+/** Eventos de `GET /ws?token=...` (ver CONTRACT.md e `crates/server/src/hub.rs`). */
+export type RodaEvent =
+  | { type: 'Message'; rodaId: string; id: string; senderId: string; senderName: string; content: string; createdAt: string }
+  | { type: 'Edited'; rodaId: string; id: string; content: string; editedAt: string }
+  | { type: 'Deleted'; rodaId: string; id: string }
+  | { type: 'InvitationReceived'; id: string; rodaId: string; rodaName: string; invitedBy: string; invitedByName: string }
+  | { type: 'MemberJoined'; rodaId: string; userId: string; username: string }
+  | { type: 'MemberLeft'; rodaId: string; userId: string }
+  | { type: 'RodaDeleted'; rodaId: string }
+  | { type: 'CallAdded'; rodaId: string; call: Call }
+  | { type: 'CallRemoved'; rodaId: string; callId: string }
+  | { type: 'Resync' };
 
 export const EVENTS = {
   state: 'room://state',

@@ -25,6 +25,12 @@
   const volumeOf = (id: string) => store.volumeOf(id);
   const onvolume = (id: string, percent: number) => void store.setParticipantVolume(id, percent);
 
+  const salas = $derived((store.roda?.calls ?? []).map((c) => c.name));
+  const onescolherSala = (sala: string) => {
+    const alvo = store.roda?.calls.find((c) => c.name === sala);
+    if (alvo) void store.trocarCall(alvo);
+  };
+
   function onKey(e: KeyboardEvent) {
     if (!(e.ctrlKey && e.shiftKey)) return;
     const key = e.key.toLowerCase();
@@ -55,7 +61,7 @@
 
   <div class="topo">
     <h1 class="nome-sala">
-      <SeletorSala atual={store.roomName} ocupado={store.trocando} onescolher={(sala) => store.trocarSala(sala)} />
+      <SeletorSala atual={store.roomName} {salas} ocupado={store.trocando} onescolher={onescolherSala} />
     </h1>
     <div class="acoes">
       <button type="button" class="quad" aria-label="Configurações" onclick={() => (devicesOpen = true)}>

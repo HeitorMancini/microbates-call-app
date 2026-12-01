@@ -36,18 +36,28 @@ const KIND: Record<DeviceKind, MediaDeviceKind> = { input: 'audioinput', output:
 
 async function requestCredentials(
   fetchImpl: typeof fetch,
-  { serverUrl, room, name, password }: JoinParams,
+  { serverUrl, room, accessToken }: JoinParams,
 ): Promise<{ url: string; token: string }> {
   const res = await fetchImpl(tokenEndpoint(serverUrl), {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ room, name, password: password ?? '', viewer: false }),
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ room, viewer: false }),
   });
   if (!res.ok) {
-    const text = (await res.text().catch(() => '')).trim();
-    throw new Error(text || `O servidor recusou a entrada (${res.status}).`);
+    const message = await errorMessageOf(res);
+    throw new Error(message);
   }
   return (await res.json()) as { url: string; token: string };
+}
+
+async function errorMessageOf(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    if (typeof body.error === 'string') return body.error;
+  } catch {
+    // Corpo não é JSON: cai na mensagem genérica abaixo.
+  }
+  return `O servidor recusou a entrada (${res.status}).`;
 }
 
 function describe(p: LkParticipant, isLocal: boolean): Participant {

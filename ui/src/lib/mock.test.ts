@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMockBackend } from './mock';
 import type { Participant, RoomState } from './types';
 
-const join = { serverUrl: 'ws://26.1.2.3:7880', room: 'resenha', name: 'Ana' };
+const join = { serverUrl: 'ws://26.1.2.3:7880', room: 'resenha-call-id', accessToken: 'token-de-teste' };
 
 async function connected(opts = {}) {
   const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false, ...opts });
@@ -22,12 +22,12 @@ describe('backend mock', () => {
     expect(states.map((s) => s.status)).toEqual(['connecting', 'connected']);
     const list = lists.at(-1)!;
     expect(list.length).toBeGreaterThan(1);
-    expect(list.filter((p) => p.isLocal)).toEqual([expect.objectContaining({ name: 'Ana', muted: false })]);
+    expect(list.filter((p) => p.isLocal)).toEqual([expect.objectContaining({ name: 'Você', muted: false })]);
   });
 
   it('rejeita entrada inválida com mensagem', async () => {
     const backend = createMockBackend({ latencyMs: 0, frames: false });
-    await expect(backend.joinRoom({ ...join, name: '' })).rejects.toMatch(/nome/);
+    await expect(backend.joinRoom({ ...join, accessToken: '' })).rejects.toMatch(/conta/);
   });
 
   it('exige estar na sala para mutar', async () => {

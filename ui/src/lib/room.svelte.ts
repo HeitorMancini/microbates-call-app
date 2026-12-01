@@ -3,15 +3,17 @@ import { normalizeJoin } from './validation';
 import type {
   AudioDevices,
   Backend,
+  Call,
   ConnectionStatus,
   DeviceKind,
-  JoinParams,
   Participant,
+  Roda,
   ScreenPreset,
   ScreenSource,
   Unlisten,
   UpdateState,
 } from './types';
+import { DEFAULT_SERVER_URL } from './types';
 
 const AUDIO_KEY = 'sheeshcord:audio';
 
@@ -46,6 +48,9 @@ export class RoomStore {
   deafened = $state(false);
   roomName = $state('');
   serverUrl = $state('');
+  /** Roda e chamada atuais (para a UI de chat/seleção de chamada; `null` fora de uma call). */
+  roda = $state<Roda | null>(null);
+  call = $state<Call | null>(null);
   devices = $state<AudioDevices>({ inputs: [], outputs: [] });
   selectedInput = $state('default');
   selectedOutput = $state('default');
@@ -79,11 +84,13 @@ export class RoomStore {
   readonly backend: Backend;
   #unlisten: Unlisten[] = [];
   #ready: Promise<void> | null = null;
-  /** Últimos parâmetros normalizados usados para entrar, para repetir a troca de sala. */
-  #ultimo: JoinParams | null = null;
+  /** Provedor do access token da conta logada (`AuthStore.accessToken`), injetado para
+   * manter este store testável sem depender de `AuthStore`. */
+  #getAccessToken: () => Promise<string>;
 
-  constructor(backend: Backend) {
+  constructor(backend: Backend, getAccessToken: () => Promise<string> = () => Promise.reject(new Error('Sem conta logada.'))) {
     this.backend = backend;
+    this.#getAccessToken = getAccessToken;
   }
 
   /** Assina os eventos do backend. Idempotente. */
@@ -139,16 +146,21 @@ export class RoomStore {
     }
   }
 
-  async join(params: JoinParams): Promise<boolean> {
+  /** Entra na `call` de uma `roda`, pegando o access token da conta logada. */
+  async join(roda: Roda, call: Call, serverUrl: string = DEFAULT_SERVER_URL): Promise<boolean> {
     await this.start();
-    const clean = normalizeJoin(params);
     this.error = null;
     this.busy = true;
-    this.roomName = clean.room;
-    this.serverUrl = clean.serverUrl;
-    const ok = await this.#run(() => this.backend.joinRoom(clean));
+    const ok = await this.#run(async () => {
+      const accessToken = await this.#getAccessToken();
+      const clean = normalizeJoin({ serverUrl, room: call.id, accessToken });
+      this.roomName = call.name;
+      this.serverUrl = clean.serverUrl;
+      this.roda = roda;
+      this.call = call;
+      await this.backend.joinRoom(clean);
+    });
     this.busy = false;
-    if (ok) this.#ultimo = clean;
     if (!ok && this.status === 'connecting') this.status = 'error';
     return ok;
   }
@@ -161,13 +173,17 @@ export class RoomStore {
     await this.#run(() => this.backend.leaveRoom());
     this.deafened = false;
     this.falhaTroca = false;
+    this.roda = null;
+    this.call = null;
     this.announce('Você saiu da sala.');
   }
 
-  /** Troca de sala sem passar pela tela de login: sai e volta a entrar com os mesmos dados. */
-  async trocarSala(sala: string): Promise<boolean> {
-    if (this.trocando || !this.#ultimo) return false;
-    if (sala === this.roomName && !this.falhaTroca) return true;
+  /** Troca de chamada dentro da mesma roda, sem passar pela tela de login: sai e volta a
+   * entrar com os mesmos dados. */
+  async trocarCall(call: Call): Promise<boolean> {
+    if (this.trocando || !this.roda) return false;
+    if (call.id === this.call?.id && !this.falhaTroca) return true;
+    const roda = this.roda;
     const estavaMudo = this.muted;
     const estavaEnsurdecido = this.deafened;
     const estavaCompartilhando = this.sharing;
@@ -177,7 +193,7 @@ export class RoomStore {
         this.falhaTroca = true;
         return false;
       }
-      const ok = await this.join({ ...this.#ultimo, room: sala });
+      const ok = await this.join(roda, call, this.serverUrl || undefined);
       this.falhaTroca = !ok;
       if (ok) {
         const restaurou = await this.#run(async () => {
@@ -192,11 +208,22 @@ export class RoomStore {
           this.falhaTroca = true;
           return false;
         }
-        if (estavaCompartilhando) this.announce('Compartilhamento encerrado ao trocar de sala.');
+        if (estavaCompartilhando) this.announce('Compartilhamento encerrado ao trocar de chamada.');
       }
       return ok;
     } finally {
       this.trocando = false;
+    }
+  }
+
+  /** Reage a um `CallRemoved` da roda atual: fica na primeira chamada restante, ou sai se
+   * não sobrar nenhuma. Chamadas de outras rodas devem ser ignoradas pelo chamador. */
+  async applyCallRemoved(removedCallId: string, remainingCalls: Call[]): Promise<void> {
+    if (this.call?.id !== removedCallId) return;
+    if (remainingCalls.length > 0) {
+      await this.trocarCall(remainingCalls[0]);
+    } else {
+      await this.leave();
     }
   }
 

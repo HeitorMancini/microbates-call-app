@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createMockBackend } from '../lib/mock';
 import { RoomStore } from '../lib/room.svelte';
+import type { Call, Roda } from '../lib/types';
 import RoomScreen from './RoomScreen.svelte';
 
 // jsdom não tem ResizeObserver: o Palco (dentro do RoomScreen) usa a janela de referência 1100×720.
@@ -19,11 +20,26 @@ class ResizeObserverFalso {
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverFalso);
 
+const roda: Roda = {
+  id: 'roda-1',
+  name: 'Roda Teste',
+  ownerId: 'user-1',
+  channelId: 'channel-1',
+  memberCount: 2,
+  role: 'owner',
+  calls: [],
+  unread: 0,
+};
+const call1: Call = { id: 'call-1', rodaId: roda.id, name: 'Call 1', position: 0 };
+const call2: Call = { id: 'call-2', rodaId: roda.id, name: 'Call 2', position: 1 };
+const call3: Call = { id: 'call-3', rodaId: roda.id, name: 'Call 3', position: 2 };
+roda.calls = [call1, call2, call3];
+
 async function setup(kind?: 'web') {
   const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
   if (kind) Object.defineProperty(backend, 'kind', { value: kind });
-  const store = new RoomStore(backend);
-  await store.join({ serverUrl: 'ws://h', room: 'Call 1', name: 'Ana' });
+  const store = new RoomStore(backend, () => Promise.resolve('tok'));
+  await store.join(roda, call1, 'ws://h');
   render(RoomScreen, { store });
   return { store, user: userEvent.setup() };
 }

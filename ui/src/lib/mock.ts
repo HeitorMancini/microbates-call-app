@@ -1,10 +1,17 @@
+import { apiBase } from './servidor';
 import { hasErrors, normalizeJoin, validateJoin } from './validation';
 import type {
+  AccountUser,
   AudioDevices,
   Backend,
+  Call,
+  CallPresence,
   DeviceKind,
+  Invitation,
+  InviteLink,
   JoinParams,
   Participant,
+  Roda,
   RoomState,
   ScreenPreset,
   ScreenSource,
@@ -13,6 +20,7 @@ import type {
   VideoSession,
   VideoUpdate,
 } from './types';
+import { DEFAULT_SERVER_URL } from './types';
 
 export interface MockOptions {
   /** Atraso simulado entre `connecting` e `connected`. */
@@ -28,9 +36,6 @@ export interface MockOptions {
 }
 
 const FRIENDS = ['Bia Rocha', 'Caio', 'Duda Lima', 'Gui'];
-
-/** Senha que o mock recusa, para simular o 401 do token-server. */
-export const MOCK_WRONG_PASSWORD = 'errada';
 
 const DEVICES: AudioDevices = {
   inputs: [
@@ -184,8 +189,7 @@ export function createMockBackend(options: MockOptions = {}): Backend & { readon
       const errors = validateJoin(params);
       if (hasErrors(errors)) throw Object.values(errors)[0];
       if (connected || joinTimer) throw 'Você já está em uma sala.';
-      if (params.password === MOCK_WRONG_PASSWORD) throw 'senha do grupo incorreta';
-      const { name } = normalizeJoin(params);
+      normalizeJoin(params);
       emitState({ status: 'connecting' });
       await new Promise<void>((resolve) => {
         joinTimer = setTimeout(resolve, latencyMs);
@@ -195,7 +199,7 @@ export function createMockBackend(options: MockOptions = {}): Backend & { readon
       deafened = false;
       share = null;
       participants = [
-        { id: 'local', name, muted: false, speaking: false, sharingScreen: false, isLocal: true },
+        { id: 'local', name: 'Você', muted: false, speaking: false, sharingScreen: false, isLocal: true },
         ...FRIENDS.map((friend, i) => ({
           id: `friend-${i}`,
           name: friend,
@@ -282,4 +286,325 @@ export function createMockBackend(options: MockOptions = {}): Backend & { readon
     getAppVersion: async () => '0.0.0-dev',
     openVideo: async () => videoSession(),
   };
+}
+
+// --- Mock do servidor de contas (CONTRACT.md), para `pnpm dev`/e2e sem o `crates/server` ---
+
+function randomId(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+}
+
+function base64url(value: string): string {
+  return btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Monta um JWT com payload legível (o cliente só decodifica, nunca verifica a
+ * assinatura) para que `AuthStore` extraia `sid`/`exp` como faria com o servidor real. */
+function fakeAccessToken(userId: string, sessionId: string, ttlSeconds = 900): string {
+  const header = base64url(JSON.stringify({ alg: 'none', typ: 'JWT' }));
+  const payload = base64url(
+    JSON.stringify({ sub: userId, sid: sessionId, exp: Math.floor(Date.now() / 1000) + ttlSeconds }),
+  );
+  return `${header}.${payload}.mock`;
+}
+
+interface MockAccount {
+  id: string;
+  username: string;
+  email: string;
+  password: string;
+  displayName: string;
+  accentColor: string | null;
+  hasAvatar: boolean;
+}
+
+interface MockSession {
+  id: string;
+  userId: string;
+  refreshToken: string;
+  revoked: boolean;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(status === 204 ? null : JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function errorResponse(status: number, message: string): Response {
+  return json({ error: message }, status);
+}
+
+/**
+ * Fake em memória do servidor de contas inteiro (auth, perfil, rodas, convites,
+ * presença), semeado com uma conta (`demo`/`demo@sheeshcord.app`/`sheeshcord123`) e uma
+ * roda ("Roda Demo") com uma chamada. Devolve um `typeof fetch` que intercepta qualquer
+ * chamada cujo endereço comece com `apiBase(serverUrl)`; outras URLs caem no `fetch` real
+ * (útil se algum teste misturar as duas coisas, embora não seja o uso esperado).
+ */
+export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typeof fetch {
+  const base = apiBase(serverUrl);
+
+  const demo: MockAccount = {
+    id: randomId('user'),
+    username: 'demo',
+    email: 'demo@sheeshcord.app',
+    password: 'sheeshcord123',
+    displayName: 'Demo',
+    accentColor: '#7fe0be',
+    hasAvatar: false,
+  };
+  const accounts = new Map<string, MockAccount>([[demo.email, demo]]);
+  const accountsById = new Map<string, MockAccount>([[demo.id, demo]]);
+  const sessions = new Map<string, MockSession>();
+
+  const demoCall: Call = { id: randomId('call'), rodaId: '', name: 'Geral', position: 0 };
+  const demoRoda: Roda = {
+    id: randomId('roda'),
+    name: 'Roda Demo',
+    ownerId: demo.id,
+    channelId: randomId('channel'),
+    memberCount: 1,
+    role: 'owner',
+    calls: [demoCall],
+    unread: 0,
+  };
+  demoCall.rodaId = demoRoda.id;
+  const rodas = new Map<string, Roda>([[demoRoda.id, demoRoda]]);
+  const memberships = new Map<string, Set<string>>([[demo.id, new Set([demoRoda.id])]]);
+  const invitations = new Map<string, Invitation>();
+  const inviteLinks = new Map<string, { rodaId: string; expiresAt: string }>();
+
+  function userOf(account: MockAccount): AccountUser {
+    return {
+      id: account.id,
+      username: account.username,
+      displayName: account.displayName,
+      accentColor: account.accentColor,
+      hasAvatar: account.hasAvatar,
+    };
+  }
+
+  function startSession(account: MockAccount): { accessToken: string; refreshToken: string } {
+    const sessionId = randomId('session');
+    const refreshToken = randomId('refresh');
+    sessions.set(sessionId, { id: sessionId, userId: account.id, refreshToken, revoked: false });
+    return { accessToken: fakeAccessToken(account.id, sessionId), refreshToken };
+  }
+
+  function authenticate(req: Request): MockAccount | null {
+    const header = req.headers.get('authorization') ?? '';
+    const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : null;
+    if (!token) return null;
+    try {
+      const payload = JSON.parse(atob(token.split('.')[1])) as { sub?: string; sid?: string };
+      if (!payload.sub || !payload.sid) return null;
+      const session = sessions.get(payload.sid);
+      if (!session || session.revoked || session.userId !== payload.sub) return null;
+      return accountsById.get(payload.sub) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  function userRodas(userId: string): Roda[] {
+    const ids = memberships.get(userId) ?? new Set<string>();
+    return [...rodas.values()].filter((r) => ids.has(r.id));
+  }
+
+  function emptyPresence(roda: Roda): CallPresence[] {
+    return roda.calls.map((c) => ({ callId: c.id, participants: [] }));
+  }
+
+  async function body<T>(req: Request): Promise<T> {
+    try {
+      return (await req.json()) as T;
+    } catch {
+      return {} as T;
+    }
+  }
+
+  const handler: typeof fetch = async (input, init) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    if (!req.url.startsWith(base)) return fetch(input, init);
+    const path = url.pathname.slice(base.length) || '/';
+    const method = req.method.toUpperCase();
+
+    if (path === '/auth/register' && method === 'POST') {
+      const b = await body<{ username: string; email: string; password: string }>(req);
+      if (accounts.has(b.email)) return errorResponse(409, 'Este e-mail já está em uso.');
+      const account: MockAccount = {
+        id: randomId('user'),
+        username: b.username,
+        email: b.email,
+        password: b.password,
+        displayName: b.username,
+        accentColor: null,
+        hasAvatar: false,
+      };
+      accounts.set(account.email, account);
+      accountsById.set(account.id, account);
+      memberships.set(account.id, new Set());
+      return json({ ...startSession(account), user: userOf(account) });
+    }
+
+    if (path === '/auth/login' && method === 'POST') {
+      const b = await body<{ email: string; password: string }>(req);
+      const account = accounts.get(b.email);
+      if (!account || account.password !== b.password) return errorResponse(401, 'E-mail ou senha incorretos.');
+      return json({ ...startSession(account), user: userOf(account) });
+    }
+
+    if (path === '/auth/refresh' && method === 'POST') {
+      const b = await body<{ sessionId: string; refreshToken: string }>(req);
+      const session = sessions.get(b.sessionId);
+      if (!session || session.revoked || session.refreshToken !== b.refreshToken) {
+        return errorResponse(401, 'Sua sessão expirou. Entre novamente.');
+      }
+      session.refreshToken = randomId('refresh');
+      return json({ accessToken: fakeAccessToken(session.userId, session.id), refreshToken: session.refreshToken });
+    }
+
+    if (path === '/auth/logout' && method === 'POST') {
+      const account = authenticate(req);
+      if (!account) return errorResponse(401, 'Sua sessão expirou. Entre novamente.');
+      for (const session of sessions.values()) if (session.userId === account.id) session.revoked = true;
+      return json(undefined, 204);
+    }
+
+    const account = authenticate(req);
+    if (!account) return errorResponse(401, 'Sua sessão expirou. Entre novamente.');
+
+    if (path === '/me' && method === 'GET') return json(userOf(account));
+    if (path === '/me' && method === 'PATCH') {
+      const b = await body<{ displayName?: string; accentColor?: string | null }>(req);
+      if (b.displayName !== undefined) account.displayName = b.displayName;
+      if (b.accentColor !== undefined) account.accentColor = b.accentColor;
+      return json(userOf(account));
+    }
+    if (path === '/me/avatar' && method === 'PUT') {
+      account.hasAvatar = true;
+      return json(userOf(account));
+    }
+    if (path === '/me/avatar' && method === 'DELETE') {
+      account.hasAvatar = false;
+      return json(undefined, 204);
+    }
+    if (/^\/users\/[^/]+\/avatar$/.test(path) && method === 'GET') {
+      return errorResponse(404, 'Não encontrado.');
+    }
+
+    if (path === '/rodas' && method === 'GET') return json(userRodas(account.id));
+    if (path === '/rodas' && method === 'POST') {
+      const b = await body<{ name: string }>(req);
+      const call: Call = { id: randomId('call'), rodaId: '', name: 'Geral', position: 0 };
+      const roda: Roda = {
+        id: randomId('roda'),
+        name: b.name,
+        ownerId: account.id,
+        channelId: randomId('channel'),
+        memberCount: 1,
+        role: 'owner',
+        calls: [call],
+        unread: 0,
+      };
+      call.rodaId = roda.id;
+      rodas.set(roda.id, roda);
+      memberships.set(account.id, (memberships.get(account.id) ?? new Set()).add(roda.id));
+      return json(roda);
+    }
+
+    const rodaIdMatch = /^\/rodas\/([^/]+)(\/.*)?$/.exec(path);
+    if (rodaIdMatch) {
+      const rodaId = rodaIdMatch[1];
+      const rest = rodaIdMatch[2] ?? '';
+      const roda = rodas.get(rodaId);
+      if (!roda) return errorResponse(404, 'Não encontrado.');
+
+      if (rest === '' && method === 'DELETE') {
+        rodas.delete(rodaId);
+        return json(undefined, 204);
+      }
+      if (rest === '/leave' && method === 'POST') {
+        memberships.get(account.id)?.delete(rodaId);
+        roda.memberCount = Math.max(0, roda.memberCount - 1);
+        return json(undefined, 204);
+      }
+      if (rest === '/calls' && method === 'POST') {
+        const b = await body<{ name: string }>(req);
+        const call: Call = { id: randomId('call'), rodaId, name: b.name, position: roda.calls.length };
+        roda.calls = [...roda.calls, call];
+        return json(call);
+      }
+      if (rest === '/invites' && method === 'POST') {
+        const code = randomId('code').replace(/-/g, '').slice(0, 10);
+        inviteLinks.set(code, { rodaId, expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+        const link: InviteLink = {
+          code,
+          link: `https://chat.microbates.com/#/convite/${code}`,
+          expiresAt: inviteLinks.get(code)!.expiresAt,
+        };
+        return json(link);
+      }
+      if (rest === '/invitations' && method === 'POST') {
+        const b = await body<{ username: string }>(req);
+        const invitee = [...accountsById.values()].find((a) => a.username === b.username);
+        if (!invitee) return errorResponse(404, 'Usuário não encontrado.');
+        const invitation: Invitation = {
+          id: randomId('invitation'),
+          rodaId,
+          rodaName: roda.name,
+          inviteeId: invitee.id,
+          invitedBy: account.id,
+          invitedByName: account.displayName,
+          status: 'pending',
+        };
+        invitations.set(invitation.id, invitation);
+        return json(invitation);
+      }
+      if (rest === '/presence' && method === 'GET') return json({ calls: emptyPresence(roda) });
+    }
+
+    if (path === '/invitations' && method === 'GET') {
+      return json([...invitations.values()].filter((i) => i.inviteeId === account.id));
+    }
+
+    const inviteRespondMatch = /^\/invitations\/([^/]+)\/(accept|decline)$/.exec(path);
+    if (inviteRespondMatch && method === 'POST') {
+      const invitation = invitations.get(inviteRespondMatch[1]);
+      if (!invitation) return errorResponse(404, 'Não encontrado.');
+      invitations.delete(invitation.id);
+      if (inviteRespondMatch[2] === 'decline') return json(undefined, 204);
+      const roda = rodas.get(invitation.rodaId);
+      if (!roda) return errorResponse(404, 'Não encontrado.');
+      memberships.set(account.id, (memberships.get(account.id) ?? new Set()).add(roda.id));
+      roda.memberCount += 1;
+      return json(roda);
+    }
+
+    const redeemMatch = /^\/invites\/([^/]+)\/redeem$/.exec(path);
+    if (redeemMatch && method === 'POST') {
+      const invite = inviteLinks.get(redeemMatch[1]);
+      if (!invite || new Date(invite.expiresAt).getTime() < Date.now()) {
+        return errorResponse(410, 'Este convite não é mais válido.');
+      }
+      const roda = rodas.get(invite.rodaId);
+      if (!roda) return errorResponse(404, 'Não encontrado.');
+      memberships.set(account.id, (memberships.get(account.id) ?? new Set()).add(roda.id));
+      roda.memberCount += 1;
+      return json(roda);
+    }
+
+    if (path === '/presence' && method === 'GET') {
+      const out: Record<string, CallPresence[]> = {};
+      for (const roda of userRodas(account.id)) out[roda.id] = emptyPresence(roda);
+      return json(out);
+    }
+
+    return errorResponse(404, 'Não encontrado.');
+  };
+
+  return handler;
 }

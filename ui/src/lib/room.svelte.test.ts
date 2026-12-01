@@ -1,11 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockBackend } from './mock';
 import { RoomStore } from './room.svelte';
+import type { Backend, Call, Roda } from './types';
 
-const join = { serverUrl: ' ws://26.1.2.3:7880 ', room: ' resenha ', name: 'Ana' };
+const roda: Roda = {
+  id: 'roda-1',
+  name: 'Roda Teste',
+  ownerId: 'user-1',
+  channelId: 'channel-1',
+  memberCount: 2,
+  role: 'owner',
+  calls: [],
+  unread: 0,
+};
+const call1: Call = { id: 'call-1', rodaId: roda.id, name: 'Call 1', position: 0 };
+const call2: Call = { id: 'call-2', rodaId: roda.id, name: 'Call 2', position: 1 };
+const call3: Call = { id: 'call-3', rodaId: roda.id, name: 'Call 3', position: 2 };
+roda.calls = [call1, call2, call3];
 
-function makeStore() {
-  return new RoomStore(createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false }));
+const getAccessToken = () => Promise.resolve('access-token-de-teste');
+
+function makeStore(backend?: Backend) {
+  return new RoomStore(backend ?? createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false }), getAccessToken);
 }
 
 beforeEach(() => localStorage.clear());
@@ -31,7 +47,7 @@ describe('RoomStore: processamento do microfone', () => {
     const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
     backend.setNoiseSuppression = vi.fn().mockRejectedValue('falhou');
     backend.setMicSensitivity = vi.fn().mockRejectedValue('falhou');
-    const store = new RoomStore(backend);
+    const store = makeStore(backend);
     await store.setNoiseSuppression(false);
     await store.setMicSensitivity(10);
     expect(store.noiseSuppression).toBe(true);
@@ -49,7 +65,7 @@ describe('RoomStore: processamento do microfone', () => {
     backend.setNoiseSuppression = vi.fn().mockResolvedValue(undefined);
     backend.setMicSensitivity = vi.fn().mockResolvedValue(undefined);
     backend.setMicVolume = vi.fn().mockResolvedValue(undefined);
-    const second = new RoomStore(backend);
+    const second = makeStore(backend);
     await second.start();
     expect(backend.setNoiseSuppression).toHaveBeenCalledWith(false);
     expect(backend.setMicSensitivity).toHaveBeenCalledWith(40);
@@ -83,18 +99,36 @@ describe('RoomStore: processamento do microfone', () => {
 describe('RoomStore', () => {
   it('entra, expõe participantes e o local', async () => {
     const store = makeStore();
-    expect(await store.join(join)).toBe(true);
+    expect(await store.join(roda, call1)).toBe(true);
     expect(store.status).toBe('connected');
     expect(store.inRoom).toBe(true);
-    expect(store.roomName).toBe('resenha');
-    expect(store.local?.name).toBe('Ana');
+    expect(store.roomName).toBe('Call 1');
+    expect(store.roda).toEqual(roda);
+    expect(store.call).toEqual(call1);
+    expect(store.local?.name).toBe('Você');
     expect(store.participants.length).toBeGreaterThan(1);
-    expect(store.announcement).toMatch(/entrou na sala resenha/);
+    expect(store.announcement).toMatch(/entrou na sala Call 1/);
+  });
+
+  it('room_join_sends_access_token_and_call_id_not_name_or_password', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const joinRoom = vi.fn(backend.joinRoom.bind(backend));
+    backend.joinRoom = joinRoom;
+    const store = makeStore(backend);
+    expect(await store.join(roda, call1, 'wss://live.microbates.com:8443')).toBe(true);
+    expect(joinRoom).toHaveBeenCalledWith({
+      serverUrl: 'wss://live.microbates.com:8443',
+      room: call1.id,
+      accessToken: 'access-token-de-teste',
+    });
+    const sent = joinRoom.mock.calls[0][0] as unknown as Record<string, unknown>;
+    expect(sent).not.toHaveProperty('name');
+    expect(sent).not.toHaveProperty('password');
   });
 
   it('erro de entrada vira mensagem e não entra', async () => {
     const store = makeStore();
-    expect(await store.join({ ...join, serverUrl: 'x' })).toBe(false);
+    expect(await store.join(roda, call1, 'x')).toBe(false);
     expect(store.inRoom).toBe(false);
     expect(store.error).toMatch(/https:\/\/live\.microbates\.com/);
     store.dismissError();
@@ -102,9 +136,18 @@ describe('RoomStore', () => {
     expect(store.status).toBe('disconnected');
   });
 
+  it('não entra se o provedor de access token falhar', async () => {
+    const store = new RoomStore(
+      createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false }),
+      () => Promise.reject(new Error('Sem conta logada.')),
+    );
+    expect(await store.join(roda, call1)).toBe(false);
+    expect(store.error).toMatch(/Sem conta logada/);
+  });
+
   it('alterna mudo e anuncia', async () => {
     const store = makeStore();
-    await store.join(join);
+    await store.join(roda, call1);
     await store.toggleMute();
     expect(store.muted).toBe(true);
     expect(store.announcement).toBe('Microfone desligado.');
@@ -114,7 +157,7 @@ describe('RoomStore', () => {
 
   it('ensurdecer também muta; desmutar tira o ensurdecer', async () => {
     const store = makeStore();
-    await store.join(join);
+    await store.join(roda, call1);
     await store.toggleDeafen();
     expect(store.deafened).toBe(true);
     expect(store.muted).toBe(true);
@@ -157,7 +200,7 @@ describe('RoomStore', () => {
 
   it('compartilha tela e aparece entre quem transmite', async () => {
     const store = makeStore();
-    await store.join(join);
+    await store.join(roda, call1);
     await store.loadScreenSources();
     expect(await store.startShare(store.screenSources[0].id, '1080p60')).toBe(true);
     expect(store.sharing).toBe(true);
@@ -169,80 +212,69 @@ describe('RoomStore', () => {
 
   it('sair limpa a sala', async () => {
     const store = makeStore();
-    await store.join(join);
+    await store.join(roda, call1);
     await store.toggleDeafen();
     await store.leave();
     expect(store.status).toBe('disconnected');
     expect(store.participants).toEqual([]);
     expect(store.deafened).toBe(false);
     expect(store.inRoom).toBe(false);
+    expect(store.roda).toBeNull();
+    expect(store.call).toBeNull();
   });
 
-  it('troca de sala sem sair da call e mantém nome e senha', async () => {
+  it('trocarCall_keeps_call_visible_and_roda', async () => {
     const store = makeStore();
-    await store.join({ ...join, room: 'Call 1', password: 's' });
+    await store.join(roda, call1);
     const visto: boolean[] = [];
     const parar = $effect.root(() => {
       $effect(() => {
         visto.push(store.presente);
       });
     });
-    expect(await store.trocarSala('Call 2')).toBe(true);
+    expect(await store.trocarCall(call2)).toBe(true);
     parar();
     expect(store.roomName).toBe('Call 2');
-    expect(store.local?.name).toBe('Ana');
+    expect(store.roda).toEqual(roda);
+    expect(store.call).toEqual(call2);
+    expect(store.local?.name).toBe('Você');
     expect(visto.every(Boolean)).toBe(true);
     expect(store.trocando).toBe(false);
   });
 
-  it('chega mudo na nova sala se estava mudo', async () => {
+  it('chega mudo na nova call se estava mudo', async () => {
     const store = makeStore();
-    await store.join({ ...join, room: 'Call 1' });
+    await store.join(roda, call1);
     await store.toggleMute();
-    expect(await store.trocarSala('Call 2')).toBe(true);
+    expect(await store.trocarCall(call2)).toBe(true);
     expect(store.muted).toBe(true);
   });
 
   it('chega ensurdecido e mudo se estava ensurdecido', async () => {
     const store = makeStore();
-    await store.join({ ...join, room: 'Call 1' });
+    await store.join(roda, call1);
     await store.toggleDeafen();
-    expect(await store.trocarSala('Call 2')).toBe(true);
+    expect(await store.trocarCall(call2)).toBe(true);
     expect(store.deafened).toBe(true);
     expect(store.muted).toBe(true);
   });
 
   it('compartilhamento para ao trocar e é anunciado', async () => {
     const store = makeStore();
-    await store.join({ ...join, room: 'Call 1' });
+    await store.join(roda, call1);
     await store.loadScreenSources();
     await store.startShare(store.screenSources[0].id, '1080p30');
-    expect(await store.trocarSala('Call 2')).toBe(true);
+    expect(await store.trocarCall(call2)).toBe(true);
     expect(store.sharing).toBe(false);
-    expect(store.announcement).toMatch(/Compartilhamento encerrado ao trocar de sala/);
+    expect(store.announcement).toMatch(/Compartilhamento encerrado ao trocar de chamada/);
   });
 
-  it('falha na troca mantém a call aberta com o erro; sair limpa', async () => {
+  it('falha do backend ao sair da chamada não propaga: resolve false e marca erro', async () => {
     const store = makeStore();
-    await store.join({ ...join, room: 'Call 1' });
-    expect(await store.trocarSala('   ')).toBe(false);
-    expect(store.falhaTroca).toBe(true);
-    expect(store.presente).toBe(true);
-    expect(store.error).not.toBeNull();
-    expect(await store.trocarSala('Call 3')).toBe(true);
-    expect(store.falhaTroca).toBe(false);
-    await store.trocarSala('   ');
-    await store.leave();
-    expect(store.falhaTroca).toBe(false);
-    expect(store.presente).toBe(false);
-  });
-
-  it('falha do backend ao sair da sala não propaga: resolve false e marca erro', async () => {
-    const store = makeStore();
-    await store.join({ ...join, room: 'Call 1' });
+    await store.join(roda, call1);
     const original = store.backend.leaveRoom.bind(store.backend);
     store.backend.leaveRoom = () => Promise.reject(new Error('leave_room falhou'));
-    expect(await store.trocarSala('Call 2')).toBe(false);
+    expect(await store.trocarCall(call2)).toBe(false);
     expect(store.falhaTroca).toBe(true);
     expect(store.presente).toBe(true);
     expect(store.error).not.toBeNull();
@@ -250,20 +282,45 @@ describe('RoomStore', () => {
     store.backend.leaveRoom = original;
   });
 
-  it('escolher a sala atual não faz nada', async () => {
+  it('escolher a chamada atual não faz nada', async () => {
     const store = makeStore();
-    await store.join({ ...join, room: 'Call 1' });
-    expect(await store.trocarSala('Call 1')).toBe(true);
+    await store.join(roda, call1);
+    expect(await store.trocarCall(call1)).toBe(true);
     expect(store.status).toBe('connected');
   });
 
   it('troca durante troca é ignorada', async () => {
     const store = makeStore();
-    await store.join({ ...join, room: 'Call 1' });
-    const a = store.trocarSala('Call 2');
-    const b = store.trocarSala('Call 3');
+    await store.join(roda, call1);
+    const a = store.trocarCall(call2);
+    const b = store.trocarCall(call3);
     expect(await b).toBe(false);
     expect(await a).toBe(true);
     expect(store.roomName).toBe('Call 2');
+  });
+
+  it('CallRemoved_for_current_call_falls_back_to_first_remaining', async () => {
+    const store = makeStore();
+    await store.join(roda, call2);
+    await store.applyCallRemoved(call2.id, [call1, call3]);
+    expect(store.call).toEqual(call1);
+    expect(store.roomName).toBe('Call 1');
+    expect(store.inRoom).toBe(true);
+  });
+
+  it('CallRemoved sem chamadas restantes sai da sala', async () => {
+    const store = makeStore();
+    await store.join(roda, call1);
+    await store.applyCallRemoved(call1.id, []);
+    expect(store.inRoom).toBe(false);
+    expect(store.call).toBeNull();
+  });
+
+  it('CallRemoved de outra chamada (não a atual) é ignorado pelo RoomStore', async () => {
+    const store = makeStore();
+    await store.join(roda, call1);
+    await store.applyCallRemoved(call2.id, [call1, call3]);
+    expect(store.call).toEqual(call1);
+    expect(store.inRoom).toBe(true);
   });
 });

@@ -58,7 +58,7 @@ vi.mock('livekit-client', () => {
 
 const { createWebBackend } = await import('./web');
 
-const params = { serverUrl: 'wss://live.example.com:8443', room: 'Call 1', name: 'ana', password: 'segredo' };
+const params = { serverUrl: 'wss://live.example.com:8443', room: 'call-id-1', accessToken: 'tok-123' };
 const ok = () => new Response(JSON.stringify({ url: 'wss://lk', token: 'jwt' }), { status: 200 });
 
 type FakeRoom = {
@@ -76,27 +76,25 @@ describe('WebBackend', () => {
     fake.micDenied = false;
   });
 
-  it('pede o token ao servidor e conecta com a URL devolvida', async () => {
+  it('pede o token ao servidor com Bearer e conecta com a URL devolvida', async () => {
     const backend = createWebBackend(fetchMock as unknown as typeof fetch);
     await backend.joinRoom(params);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://live.example.com:8443/token');
-    expect(JSON.parse(init.body as string)).toEqual({
-      room: 'Call 1',
-      name: 'ana',
-      password: 'segredo',
-      viewer: false,
-    });
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer tok-123');
+    expect(JSON.parse(init.body as string)).toEqual({ room: 'call-id-1', viewer: false });
     expect(room().connect).toHaveBeenCalledWith('wss://lk', 'jwt');
   });
 
-  it('senha recusada vira estado de erro com a mensagem do servidor', async () => {
-    fetchMock.mockResolvedValue(new Response('wrong group password', { status: 401 }));
+  it('401/403 do servidor viram estado de erro com a mensagem em português', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Você não faz parte desta roda.' }), { status: 403 }),
+    );
     const backend = createWebBackend(fetchMock as unknown as typeof fetch);
     const states: RoomState[] = [];
     await backend.onRoomState((s) => states.push(s));
-    await expect(backend.joinRoom(params)).rejects.toThrow('wrong group password');
-    expect(states.at(-1)).toEqual({ status: 'error', error: 'wrong group password' });
+    await expect(backend.joinRoom(params)).rejects.toThrow('Você não faz parte desta roda.');
+    expect(states.at(-1)).toEqual({ status: 'error', error: 'Você não faz parte desta roda.' });
   });
 
   it('entra mesmo quando o microfone é negado e esconde os visualizadores', async () => {

@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { SALAS } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { atual, ocupado, onescolher }: { atual: string; ocupado: boolean; onescolher: (sala: string) => void } = $props();
+  let {
+    atual,
+    salas,
+    ocupado,
+    onescolher,
+  }: { atual: string; salas: readonly string[]; ocupado: boolean; onescolher: (sala: string) => void } = $props();
 
   let aberto = $state(false);
   let raiz: HTMLDivElement | undefined = $state();
@@ -56,7 +60,7 @@
   </button>
   {#if aberto}
     <div class="menu" role="menu">
-      {#each SALAS as sala (sala)}
+      {#each salas as sala (sala)}
         <button
           type="button"
           role="menuitemradio"
