@@ -170,7 +170,7 @@
 {/if}
 
 <style>
-  .home { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+  .home { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; padding-bottom: 24px; box-sizing: border-box; }
   .barra { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 calc(20px + var(--espaco-controles)) 0 28px; border-bottom: 1px solid #ffffff0e; }
   .marca { display: flex; align-items: center; gap: 1px; color: var(--color-nevoa); font-size: 15px; font-weight: 700; }
   .barra-acoes { display: flex; align-items: center; gap: 8px; }

@@ -19,6 +19,66 @@ async function signIn(page: Page, email = DEMO_EMAIL, password = DEMO_PASSWORD) 
   await page.getByRole('button', { name: 'Entrar' }).click();
 }
 
+test('assinatura: login e cadastro preservam campos e aumentam respiro', async ({ page }, info) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?mock=1');
+  for (const modo of ['login', 'register']) {
+    if (modo === 'register') await page.getByRole('button', { name: 'criar uma conta' }).click();
+    for (const invalido of [false, true]) {
+      if (invalido) await page.getByRole('button', { name: modo === 'login' ? 'Entrar' : 'Criar conta', exact: true }).click();
+      const medidas = await page.locator('form.card').evaluate((form) => {
+        const principal = form.querySelector('.acao')!.getBoundingClientRect();
+        const alternar = form.querySelector('.alternar button')!.getBoundingClientRect();
+        const credito = form.parentElement!.querySelector('.credito-microbates')!.getBoundingClientRect();
+        return {
+          gap: alternar.top - principal.bottom, alvo: alternar.height,
+          cabe: form.scrollHeight <= form.clientHeight,
+          livre: credito.top >= alternar.bottom,
+        };
+      });
+      expect(medidas.gap).toBeCloseTo(24, 0);
+      expect(medidas.alvo).toBeGreaterThanOrEqual(44);
+      expect(medidas.cabe).toBe(true);
+      expect(medidas.livre).toBe(true);
+      await expect(page.getByText('desenvolvido por Microbates "Company"', { exact: true })).toHaveCount(1);
+    }
+    await page.screenshot({ path: info.outputPath(`assinatura-${modo}.png`) });
+  }
+});
+
+test('assinatura: segue a moldura compacta sem cobrir controles', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('sheeshcord:interface', 'compacta'));
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+  const conferir = async (moldura: string) => {
+    const medidas = await page.locator(moldura).evaluate((frame) => {
+      const r = frame.getBoundingClientRect();
+      const credito = frame.querySelector('.credito-microbates')!.getBoundingClientRect();
+      return {
+        centro: credito.left + credito.width / 2 - r.left - r.width / 2,
+        borda: r.bottom - credito.bottom,
+        livre: Array.from(frame.querySelectorAll('button, input, textarea')).every((el) => {
+          const b = el.getBoundingClientRect();
+          return b.width === 0 || b.height === 0 || b.bottom <= credito.top || b.top >= credito.bottom || b.right <= credito.left || b.left >= credito.right;
+        }),
+      };
+    });
+    expect(medidas.centro).toBeCloseTo(0, 0);
+    expect(medidas.borda).toBeGreaterThanOrEqual(8);
+    expect(medidas.borda).toBeLessThanOrEqual(10);
+    expect(medidas.livre).toBe(true);
+    await expect(page.locator('.credito-microbates')).toHaveCount(1);
+  };
+  await conferir('.janela-home');
+  await page.screenshot({ path: info.outputPath('assinatura-home.png') });
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Geral' })).toBeVisible();
+  await conferir('.tela.sala');
+});
+
 test('tela de entrada por conta é acessível e valida o formulário', async ({ page }) => {
   await page.goto('/?mock=1');
   await expect(page.getByRole('heading', { name: 'μChat' })).toBeVisible();

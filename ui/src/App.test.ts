@@ -47,6 +47,23 @@ async function montar(entrar = true, preferencias = new PreferenciasInterface(nu
 }
 
 describe('App', () => {
+  it('mantém uma assinatura ao trocar entre carregamento, entrada, home e call', async () => {
+    const h = await montar(false);
+    const conferir = () => expect(screen.getAllByText('desenvolvido por Microbates "Company"')).toHaveLength(1);
+    conferir();
+    h.auth.status = 'checking';
+    await tick();
+    conferir();
+    h.auth.status = 'signedOut';
+    await tick();
+    conferir();
+    h.auth.status = 'signedIn';
+    await tick();
+    await h.store.join(h.roda, h.roda.calls[0], 'ws://h');
+    await screen.findByRole('heading', { level: 1, name: 'Geral' });
+    conferir();
+  });
+
   it('home reage ao formato e logout restaura entrada sem maximizar', async () => {
     const h = await montar(false);
     expect(screen.getByRole('button', { name: 'Maximizar' })).toBeInTheDocument();

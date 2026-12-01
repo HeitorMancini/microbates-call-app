@@ -14,6 +14,7 @@
   import { aplicarDestaque } from '../lib/tema';
   import { hasErrors, validateLogin, validateRegister } from '../lib/validation';
   import BotaoEntrar from './BotaoEntrar.svelte';
+  import CreditoMicrobates from './CreditoMicrobates.svelte';
   import Icon from './Icon.svelte';
   import LogoMicro from './LogoMicro.svelte';
   import RodaPrevia from './RodaPrevia.svelte';
@@ -236,6 +237,7 @@
       </div>
     </div>
   </form>
+  <CreditoMicrobates />
 </main>
 
 <style>
@@ -470,13 +472,18 @@
   }
 
   .alternar {
-    margin: 4px 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    margin: 12px 0 0;
     text-align: center;
     color: var(--color-nevoa);
     font-size: 13px;
   }
 
   .alternar button {
+    min-height: 44px;
     padding: 6px 2px;
     border: none;
     background: none;

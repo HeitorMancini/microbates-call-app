@@ -4,6 +4,7 @@
   import AuthScreen from './components/AuthScreen.svelte';
   import ConviteRecebido from './components/ConviteRecebido.svelte';
   import ControlesJanela from './components/ControlesJanela.svelte';
+  import CreditoMicrobates from './components/CreditoMicrobates.svelte';
   import FundoAscii from './components/FundoAscii.svelte';
   import HomeScreen from './components/HomeScreen.svelte';
   import LogoMicro from './components/LogoMicro.svelte';
@@ -193,6 +194,7 @@
 {#if naSala}
   <div class="tela sala" class:fechando={faseSala === 'fechando'}>
     <RoomScreen {store} {auth} {rodas} {chat} {preferencias} onrodas={() => (naHome = true)} />
+    <CreditoMicrobates />
   </div>
 {:else if auth.status === 'checking'}
   <div class="tela">
@@ -201,6 +203,7 @@
       <LogoMicro tamanho={90} />
       <p role="status">{auth.error ?? 'Carregando…'}</p>
     </main>
+    <CreditoMicrobates />
   </div>
 {:else if auth.status === 'signedOut'}
   <div class="tela">
@@ -209,6 +212,7 @@
 {:else if conviteCodigo}
   <div class="tela">
     <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
+    <CreditoMicrobates />
   </div>
 {:else}
   <div class="tela area-interface">
@@ -227,6 +231,7 @@
       onentrar={(roda, call) => void entrarNaCall(roda, call)}
       onvoltar={() => (naHome = false)}
     />
+    <CreditoMicrobates />
     </div>
   </div>
 {/if}
