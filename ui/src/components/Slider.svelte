@@ -67,7 +67,7 @@
     width: 3px;
     height: calc(var(--alt-ponto) + (var(--alt-traco) - var(--alt-ponto)) * var(--f));
     border-radius: 2px;
-    background: var(--color-valvula);
+    background: var(--color-valvula-legivel);
     transition:
       height 160ms var(--ease-mola),
       background-color 160ms;

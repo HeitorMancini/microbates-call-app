@@ -1,13 +1,10 @@
 <script lang="ts">
-  import { blobatar } from 'blobatar';
   import type { AuthStore } from '../lib/auth.svelte';
-  import { corDoBlob, destaqueDe } from '../lib/cor';
   import { arrastavel } from '../lib/janela';
   import { preferenciasInterface, type PreferenciasInterface } from '../lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from '../lib/rodas.svelte';
   import type { RoomStore } from '../lib/room.svelte';
   import type { Call, Roda } from '../lib/types';
-  import { aplicarDestaque } from '../lib/tema';
   import CriarRoda from './CriarRoda.svelte';
   import ChatRoda from './ChatRoda.svelte';
   import DialogoConfiguracoes from './DialogoConfiguracoes.svelte';
@@ -53,13 +50,6 @@
     chatRoda = null;
     if (mensagem) aviso = mensagem;
   }
-
-  // A cor de destaque do usuário (ou a derivada do blob dele) vale para o app inteiro.
-  $effect(() => {
-    const u = auth.user;
-    if (!u) return;
-    aplicarDestaque(destaqueDe(u.accentColor ?? corDoBlob(blobatar(u.username))));
-  });
 
   // Presença de todas as rodas enquanto a home está montada (o store pausa com a aba oculta).
   $effect(() => presence.watchAll());

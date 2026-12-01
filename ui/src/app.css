@@ -17,6 +17,7 @@
   --color-nevoa: #a5a5ad;
   --color-valvula: #6a6a72;
   --color-valvula-texto: #ececf0;
+  --color-valvula-legivel: #ececf0;
   --color-valvula-fundo: #26262b;
   --color-corte: #ff8a7a;
   --color-corte-fundo: #3a1e1e;
@@ -49,7 +50,7 @@
   }
 
   :focus-visible {
-    outline: 3px solid var(--color-valvula);
+    outline: 3px solid var(--color-valvula-legivel);
     outline-offset: 3px;
   }
 

@@ -95,17 +95,15 @@ describe('PerfilEditar (popover)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/1 a 64/);
   });
 
-  it('cor chama updateProfile com o hex e "Automática" envia null', async () => {
+  it('cor chama updateProfile com o hex e "Cor do blob" envia null', async () => {
     const auth = criarAuth({ accentColor: '#ffb547' });
     const salvar = vi.spyOn(auth, 'updateProfile').mockResolvedValue(true);
     const { user } = await abrir(auth);
-    const radios = screen.getAllByRole('radio');
-    expect(radios.map((r) => r.getAttribute('aria-label'))[0]).toBe('Automática');
-    expect(screen.getByRole('radio', { name: 'Âmbar' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('button', { name: 'Âmbar' })).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(screen.getByRole('radio', { name: 'Azul' }));
+    await user.click(screen.getByRole('button', { name: 'Azul' }));
     expect(salvar).toHaveBeenLastCalledWith({ accentColor: '#6fa8ff' });
-    await user.click(screen.getByRole('radio', { name: 'Automática' }));
+    await user.click(screen.getByRole('button', { name: 'Cor do blob' }));
     expect(salvar).toHaveBeenLastCalledWith({ accentColor: null });
   });
 

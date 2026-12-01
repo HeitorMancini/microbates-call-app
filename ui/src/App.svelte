@@ -15,6 +15,7 @@
   import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
   import type { RoomStore } from './lib/room.svelte';
   import type { Call, Roda } from './lib/types';
+  import { aplicarDestaque, destaqueDoPerfil } from './lib/tema';
 
   let {
     auth,
@@ -42,6 +43,11 @@
   let conviteCodigo = $state<string | null>(null);
 
   const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  $effect(() => {
+    const usuario = auth.status === 'signedIn' ? auth.user : null;
+    aplicarDestaque(usuario ? destaqueDoPerfil(usuario.username, usuario.accentColor) : null);
+  });
 
   $effect(() => {
     void store.start();

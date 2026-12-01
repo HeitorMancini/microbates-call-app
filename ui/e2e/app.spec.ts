@@ -258,8 +258,8 @@ test('cadastro, criar roda, espiar vazia, hover do avatar e editar perfil', asyn
   await page.getByLabel('Nome de exibição').fill('Ana Nova');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Ana Nova', { exact: true }).first()).toBeVisible();
-  await page.getByRole('radio', { name: 'Azul' }).click();
-  await expect(page.getByRole('radio', { name: 'Azul' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: 'Azul' }).click();
+  await expect(page.getByRole('button', { name: 'Azul' })).toHaveAttribute('aria-pressed', 'true');
   await expectNoA11yViolations(page);
 });
 

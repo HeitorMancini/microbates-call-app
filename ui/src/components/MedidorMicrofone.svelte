@@ -67,7 +67,7 @@
   }
 
   .barra.cortado {
-    background: var(--color-valvula);
+    background: var(--color-valvula-legivel);
   }
 
   .limiar {

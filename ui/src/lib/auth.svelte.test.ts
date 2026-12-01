@@ -53,6 +53,7 @@ beforeEach(() => {
 describe('AuthStore', () => {
   it('signUp_then_restore_uses_stored_refresh_only', async () => {
     let sessionCount = 0;
+    let perfil = { id: 'user-1', username: 'ana', displayName: 'Ana', accentColor: null as string | null, hasAvatar: false };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = urlOf(input);
       const method = methodOf(input, init);
@@ -67,7 +68,11 @@ describe('AuthStore', () => {
         return jsonRes({ accessToken: makeToken(`s${sessionCount}`, nowSeconds() + 900), refreshToken: 'refresh-2' });
       }
       if (url === `${BASE}/me` && method === 'GET') {
-        return jsonRes({ id: 'user-1', username: 'ana', displayName: 'Ana', accentColor: null, hasAvatar: false });
+        return jsonRes(perfil);
+      }
+      if (url === `${BASE}/me` && method === 'PATCH') {
+        perfil = { ...perfil, ...JSON.parse(init!.body as string) };
+        return jsonRes(perfil);
       }
       throw new Error(`unexpected request ${method} ${url}`);
     });
@@ -75,12 +80,15 @@ describe('AuthStore', () => {
     const store = new AuthStore(SERVER, fetchMock as unknown as typeof fetch);
     expect(await store.signUp('ana', 'ana@exemplo.com', '12345678')).toBe(true);
     expect(store.status).toBe('signedIn');
+    expect(await store.updateProfile({ accentColor: '#6fa8ff' })).toBe(true);
+    localStorage.setItem('microchat:preview:accent', '#000000');
 
     // Uma segunda instância, como se o app reabrisse: só o refresh token guardado é usado.
     const restored = new AuthStore(SERVER, fetchMock as unknown as typeof fetch);
     await restored.restore();
     expect(restored.status).toBe('signedIn');
     expect(restored.user?.username).toBe('ana');
+    expect(restored.user?.accentColor).toBe('#6fa8ff');
     const loginCalls = fetchMock.mock.calls.filter(([u]) => urlOf(u).endsWith('/auth/login'));
     const registerCalls = fetchMock.mock.calls.filter(([u]) => urlOf(u).endsWith('/auth/register'));
     expect(loginCalls).toHaveLength(0);
