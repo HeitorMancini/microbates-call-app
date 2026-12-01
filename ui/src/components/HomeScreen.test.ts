@@ -5,12 +5,13 @@ import { createMockBackend } from '../lib/mock';
 import { PresenceStore, RodaStore } from '../lib/rodas.svelte';
 import type { RodaEvent } from '../lib/types';
 import { RoomStore } from '../lib/room.svelte';
+import { PreferenciasInterface } from '../lib/preferencias-interface.svelte';
 import { criarAuth, criarCall, criarChat, criarPresenca, criarRoda, jsonRes } from '../test/fabrica';
 import HomeScreen from './HomeScreen.svelte';
 
 afterEach(() => vi.restoreAllMocks());
 
-function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boolean; busy?: boolean; erro?: string; presence?: PresenceStore } = {}) {
+function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boolean; busy?: boolean; erro?: string; presence?: PresenceStore; preferencias?: PreferenciasInterface } = {}) {
   const auth = criarAuth();
   const rodas = new RodaStore('wss://contas.teste', () => Promise.resolve('tok'), { fetchImpl: vi.fn() });
   rodas.rodas = opts.rodas ?? [criarRoda([criarCall('c1', 'Geral')])];
@@ -31,12 +32,30 @@ function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boole
   const store = new RoomStore(createMockBackend({ latencyMs: 0 }), () => Promise.resolve('tok'));
   const chatFetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => jsonRes([]));
   const chat = criarChat(rodas, chatFetch as unknown as typeof fetch);
-  const props = { auth, rodas, presence, store, chat, onentrar: vi.fn(), onchat: vi.fn(), onvoltar: vi.fn() };
+  const preferencias = opts.preferencias ?? new PreferenciasInterface(null);
+  const props = { auth, rodas, presence, store, chat, preferencias, onentrar: vi.fn(), onchat: vi.fn(), onvoltar: vi.fn() };
   const r = render(HomeScreen, props);
   return { ...r, ...props, parar, chatFetch };
 }
 
 describe('HomeScreen', () => {
+  it('switch do cabeçalho troca o formato e acompanha a preferência dos ajustes', async () => {
+    const user = userEvent.setup();
+    const h = montar();
+    const alternar = screen.getByRole('switch', { name: 'Interface expandida' });
+    expect(alternar).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('button', { name: 'Trocar fundo' })).toBeNull();
+    await user.click(alternar);
+    expect(h.preferencias.modo).toBe('compacta');
+    expect(alternar).toHaveAttribute('aria-checked', 'false');
+    await user.keyboard(' ');
+    expect(h.preferencias.modo).toBe('expandida');
+    await user.click(screen.getByRole('button', { name: 'Configurações' }));
+    await user.click(screen.getByRole('radio', { name: /^Compacta/ }));
+    expect(alternar).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('button', { name: 'Trocar fundo' })).toBeInTheDocument();
+  });
+
   it('mostra quantidade, identidade e ações reais sem controles da demonstração', async () => {
     const h = montar();
     expect(screen.getByLabelText('Quantidade de rodas')).toHaveTextContent('1');

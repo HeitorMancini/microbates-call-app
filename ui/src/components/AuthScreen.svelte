@@ -111,7 +111,7 @@
       </span>
     </h1>
 
-    <div class="apresentacao">
+    <div class="apresentacao" class:cadastro={modo === 'register'}>
       {#if modo === 'login'}
         <div class="recepcao" transition:fade={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
           <p class="boas-vindas">Boas-vindas!<br />Seus amigos te esperam!</p>
@@ -287,6 +287,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     overflow: hidden;
     transition:
       opacity 300ms ease,
@@ -331,10 +332,14 @@
 
   .apresentacao {
     position: relative;
-    flex: 1;
+    flex: 0 1 auto;
     width: 100%;
-    min-height: 122px;
+    height: 144px;
+    min-height: 120px;
+    transition: height 420ms cubic-bezier(0.215, 0.61, 0.355, 1);
   }
+
+  .apresentacao.cadastro { height: 128px; min-height: 104px; }
 
   .recepcao,
   .previa-perfil {
@@ -381,7 +386,7 @@
   .palco {
     flex: 1;
     width: 100%;
-    min-height: 84px;
+    min-height: 72px;
     display: grid;
     place-items: center;
     padding: 8px 0 16px;

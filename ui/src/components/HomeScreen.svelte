@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { AuthStore } from '../lib/auth.svelte';
   import type { ChatStore } from '../lib/chat.svelte';
-  import { fundo } from '../lib/fundo.svelte';
   import { arrastavel } from '../lib/janela';
   import { preferenciasInterface, type PreferenciasInterface } from '../lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from '../lib/rodas.svelte';
@@ -12,7 +11,6 @@
   import Dialog from './Dialog.svelte';
   import DialogoConfiguracoes from './DialogoConfiguracoes.svelte';
   import EntrarConvite from './EntrarConvite.svelte';
-  import Icon from './Icon.svelte';
   import IndicadorAtualizacao from './IndicadorAtualizacao.svelte';
   import LogoMicro from './LogoMicro.svelte';
   import PeekRoda from './PeekRoda.svelte';
@@ -63,8 +61,12 @@
     <span class="marca" role="img" aria-label="μChat"><LogoMicro tamanho={36} /></span>
     <div class="barra-acoes">
       <IndicadorAtualizacao {store} />
-      <button type="button" class="icone" aria-label="Trocar fundo" title="Trocar fundo" disabled={!fundo.ligado} onclick={() => fundo.embaralhar()}>
-        <Icon name="shuffle" size={18} />
+      <button type="button" class="modo-interface" role="switch" aria-label="Interface expandida"
+        aria-checked={preferencias.modo === 'expandida'}
+        title={preferencias.modo === 'expandida' ? 'Usar interface compacta' : 'Usar interface expandida'}
+        onclick={() => preferencias.setModo(preferencias.modo === 'expandida' ? 'compacta' : 'expandida')}>
+        <span class="modo-legenda" aria-hidden="true">{preferencias.modo === 'expandida' ? 'Expandida' : 'Compacta'}</span>
+        <span class="trilho-modo" aria-hidden="true"><span class="indicador-modo"></span></span>
       </button>
     </div>
   </header>
@@ -172,12 +174,16 @@
   .barra { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 calc(20px + var(--espaco-controles)) 0 28px; border-bottom: 1px solid #ffffff0e; }
   .marca { display: flex; align-items: center; gap: 1px; color: var(--color-nevoa); font-size: 15px; font-weight: 700; }
   .barra-acoes { display: flex; align-items: center; gap: 8px; }
-  .icone { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--color-nevoa); }
-  .icone:hover:not(:disabled) { background: var(--color-valvula-fundo); color: var(--color-valvula-legivel); }
-  .icone:disabled { opacity: 0.4; }
+  .modo-interface { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; color: var(--color-nevoa); font-size: 12px; }
+  .trilho-modo { position: relative; display: block; width: 36px; height: 22px; border: 1px solid var(--color-nevoa); border-radius: 11px; background: var(--color-placa); transition: background-color 180ms ease, border-color 180ms ease; }
+  .indicador-modo { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--color-giz); transition: transform 180ms var(--ease-saida), background-color 180ms ease; }
+  .modo-interface[aria-checked='true'] .trilho-modo { background: var(--color-valvula); border-color: var(--color-valvula-legivel); }
+  .modo-interface[aria-checked='true'] .indicador-modo { transform: translateX(14px); background: var(--color-valvula-texto); }
+  .modo-interface:hover .trilho-modo { outline: 1px solid var(--color-valvula-legivel); outline-offset: 3px; }
+  @container (max-width: 600px) { .modo-legenda { display: none; } }
   .corpo { flex: 1; min-height: 0; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
   .lateral { min-height: 0; min-width: 0; padding: 36px 24px 20px 28px; border-right: 1px solid #ffffff0e; }
-  .principal { min-width: 0; min-height: 0; overflow-y: auto; padding: 36px; scrollbar-width: thin; scrollbar-color: var(--color-trilho) transparent; }
+  .principal { min-width: 0; min-height: 0; overflow-y: auto; padding: 36px; }
   .cabecalho { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
   .titulo { display: flex; align-items: center; gap: 12px; }
   h1 { margin: 0; font-size: 30px; font-weight: 650; line-height: 1.2; letter-spacing: -1px; }

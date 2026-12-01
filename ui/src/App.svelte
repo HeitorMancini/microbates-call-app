@@ -260,7 +260,7 @@
     border-radius: var(--radius-painel);
     background: rgb(11 11 13 / 0.72);
   }
-  .janela-home.compacta.nativa { width: 100%; height: 100%; }
+  .janela-home.compacta.nativa { width: 100%; height: 100%; border-radius: 8px; }
 
   .sala {
     animation: abrir 420ms var(--ease-saida);

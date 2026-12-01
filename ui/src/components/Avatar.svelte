@@ -2,6 +2,7 @@
   // Avatar de uma pessoa: a foto (buscada com o Bearer da conta) quando há `avatarKey`;
   // senão, o blob geométrico gerado a partir do nome. Nunca usado nas bolhas de chat.
   import { Blobatar } from '@blobatar/svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
   import type { AuthStore } from '../lib/auth.svelte';
 
   let {
@@ -20,6 +21,7 @@
   } = $props();
 
   let foto = $state<string | null>(null);
+  const semente = $derived(userId === auth.user?.id ? auth.user.username : nome);
 
   $effect(() => {
     const id = userId;
@@ -45,9 +47,9 @@
 
 <span class="avatar" style:--tam="{tamanho}px" aria-hidden="true">
   {#if foto}
-    <img data-testid="avatar-foto" class="imagem-avatar" src={foto} alt="" />
+    <img data-testid="avatar-foto" class="imagem-avatar foto-avatar" src={foto} alt="" />
   {:else}
-    <span class="blob" data-testid="avatar-blob"><Blobatar name={nome} class="imagem-avatar" /></span>
+    <span class="blob" data-testid="avatar-blob"><Blobatar name={semente} animate={prefersReducedMotion.current ? undefined : 'always'} class="imagem-avatar" /></span>
   {/if}
 </span>
 
@@ -57,9 +59,7 @@
     display: inline-block;
     width: var(--tam);
     height: var(--tam);
-    border-radius: 50%;
-    overflow: hidden;
-    background: var(--color-casco);
+    overflow: visible;
   }
 
   .blob {
@@ -73,6 +73,6 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    border-radius: 50%;
   }
+  .foto-avatar { border-radius: 50%; }
 </style>

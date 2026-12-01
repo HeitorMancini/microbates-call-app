@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
+import { blobatar } from 'blobatar';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Participant } from '../lib/types';
 import { criarAuth } from '../test/fabrica';
@@ -79,6 +80,16 @@ describe('Blob: ajuste de volume', () => {
   });
 });
 describe('Blob', () => {
+  it('o blob local na call usa o username e não o nome exibido pelo backend', () => {
+    const auth = criarAuth({ username: 'ana', displayName: 'Outro nome' });
+    const h = render(Blob, {
+      participant: p({ id: 'local', name: 'Outro nome', isLocal: true }),
+      pequeno: false, assistindo: false, nivel, auth,
+    });
+    const esperado = new DOMParser().parseFromString(blobatar('ana'), 'image/svg+xml').querySelector('path')!.getAttribute('d');
+    expect(h.container.querySelector('svg.imagem path')).toHaveAttribute('d', esperado);
+  });
+
   it('leitor de tela ouve nome e estado (mesmo texto de antes)', () => {
     render(Blob, {
       participant: p({ name: 'Ana', isLocal: true, speaking: true }),

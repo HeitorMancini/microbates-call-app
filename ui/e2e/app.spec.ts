@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 async function expectNoA11yViolations(page: Page) {
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
@@ -547,11 +549,11 @@ test.describe('aparência:', () => {
     await signIn(page);
     await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '0.42');
     await expect(page.locator('.fundo-ascii')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     const antes = await page.evaluate(() => localStorage.getItem('sheeshcord:ultima-cena'));
-    await page.getByRole('button', { name: 'Trocar fundo', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Trocar fundo', exact: true }).click();
     const cena = await page.evaluate(() => localStorage.getItem('sheeshcord:ultima-cena'));
     expect(cena).not.toBe(antes);
-    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     await page.getByRole('checkbox', { name: 'Mostrar fundo ASCII' }).uncheck();
     await expect(page.locator('.fundo-ascii canvas')).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('sheeshcord:fundo-ascii'))).toBe('off');
@@ -597,6 +599,110 @@ test.describe('aparência:', () => {
       await page.screenshot({ path: info.outputPath('home.png') });
     });
   }
+});
+
+test.describe('refinos:', () => {
+  test('switch rápido compartilha formato com ajustes e cabe no cabeçalho compacto', async ({ page }) => {
+    test.setTimeout(60_000);
+    await signIn(page);
+    const alternar = page.getByRole('switch', { name: 'Interface expandida' });
+    await expect(alternar).toBeChecked();
+    await alternar.click();
+    await expect(page.locator('.janela-home')).toHaveClass(/compacta/);
+    await expect(alternar).not.toBeChecked();
+    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:interface'))).toBe('compacta');
+    await page.setViewportSize({ width: 320, height: 760 });
+    const limites = await alternar.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const frame = el.closest('.janela-home')!.getBoundingClientRect();
+      return { altura: r.height, dentro: r.left >= frame.left && r.right <= frame.right };
+    });
+    expect(limites.altura).toBeGreaterThanOrEqual(44);
+    expect(limites.dentro).toBe(true);
+    await alternar.focus();
+    await page.keyboard.press('Space');
+    await expect(alternar).toBeChecked();
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await expect(page.getByRole('radio', { name: /^Expandida/ })).toBeChecked();
+    await page.getByRole('radio', { name: /^Compacta/ }).check();
+    await page.getByRole('button', { name: 'Pronto', exact: true }).click();
+    await expect(alternar).not.toBeChecked();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expectNoA11yViolations(page);
+  });
+
+  test('login e cadastro mantêm os grupos próximos e todos os controles dentro do card', async ({ page }, info) => {
+    await page.setViewportSize({ width: 400, height: 700 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/?mock=1');
+    await expect(page.locator('.roda .membro')).toHaveCount(5);
+    const distancia = async (anterior: string, proximo: string) => {
+      const a = await page.locator(anterior).boundingBox();
+      const b = await page.locator(proximo).boundingBox();
+      return b!.y - a!.y - a!.height;
+    };
+    expect(await distancia('.roda', '#campo-email')).toBeLessThanOrEqual(40);
+    await page.screenshot({ path: info.outputPath('login-ajustado.png') });
+    await page.getByRole('button', { name: 'criar uma conta' }).click();
+    expect(await distancia('.vazio', '#campo-username')).toBeLessThanOrEqual(40);
+    await page.screenshot({ path: info.outputPath('cadastro-ajustado.png') });
+    await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+    expect(await page.locator('form.card').evaluate((form) => {
+      const r = form.getBoundingClientRect();
+      return form.scrollHeight <= form.clientHeight && [...form.querySelectorAll('input, button, .erro')].every((el) => {
+        const box = el.getBoundingClientRect();
+        return box.top >= r.top && box.bottom <= r.bottom;
+      });
+    })).toBe(true);
+  });
+
+  test('blob do perfil é transparente, animado e estável ao mudar nome de exibição', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await signIn(page);
+    const avatar = page.getByTestId('perfil-avatar').locator('.avatar');
+    await expect(avatar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const corpo = avatar.locator('svg path').first();
+    await expect(corpo).toBeVisible();
+    const forma = await corpo.getAttribute('d');
+    const animacoes = await avatar.evaluate((el) => el.getAnimations({ subtree: true }).filter((animation) =>
+      animation.effect?.getComputedTiming().iterations === Infinity).length);
+    expect(animacoes).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Editar perfil' }).click();
+    await page.getByLabel('Nome de exibição').fill('Novo apelido');
+    await page.getByLabel('Nome de exibição').press('Enter');
+    await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
+    await expect(page.locator('.perfil .nome')).toHaveText('Novo apelido');
+    await expect(corpo).toHaveAttribute('d', forma!);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(avatar.locator('svg')).toHaveCount(0);
+    await expect(avatar.locator('img')).toBeVisible();
+  });
+
+  test('scrollbars de conteúdo e modal usam trilho fino de destaque e indicador neutro', async ({ page }, info) => {
+    await page.setViewportSize({ width: 400, height: 700 });
+    await signIn(page);
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('button', { name: 'Azul', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Azul', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const selector of ['.principal', 'dialog[open]']) {
+      const estilos = await page.locator(selector).evaluate((el) => ({
+        largura: getComputedStyle(el, '::-webkit-scrollbar').width,
+        trilho: getComputedStyle(el, '::-webkit-scrollbar-track').backgroundImage,
+        indicador: getComputedStyle(el, '::-webkit-scrollbar-thumb').backgroundColor,
+        padrao: getComputedStyle(el).scrollbarWidth,
+      }));
+      expect(estilos.largura).toBe('7px');
+      expect(estilos.trilho).toContain('rgb(111, 168, 255)');
+      expect(estilos.indicador).toBe('rgb(236, 236, 240)');
+      expect(estilos.padrao).toBe('auto');
+    }
+    const scroll = await page.getByRole('dialog').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    expect(scroll).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath('scrollbar-modal.png') });
+  });
 });
 
 // As jornadas abaixo (entrar numa chamada, mutar, compartilhar tela, trocar de
