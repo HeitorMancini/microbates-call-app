@@ -1,8 +1,14 @@
 <script lang="ts">
+  import type { AuthStore } from '../lib/auth.svelte';
+  import { untrack } from 'svelte';
+  import type { ChatStore } from '../lib/chat.svelte';
+  import type { RodaStore } from '../lib/rodas.svelte';
   import type { RoomStore } from '../lib/room.svelte';
   import { arrastavel } from '../lib/janela';
-  import type { ConnectionStatus } from '../lib/types';
+  import type { Call, ConnectionStatus } from '../lib/types';
+  import ChatPanel from './ChatPanel.svelte';
   import ControlBar from './ControlBar.svelte';
+  import ConvidarDialog from './ConvidarDialog.svelte';
   import DialogoConfiguracoes from './DialogoConfiguracoes.svelte';
   import Icon from './Icon.svelte';
   import IndicadorAtualizacao from './IndicadorAtualizacao.svelte';
@@ -10,7 +16,13 @@
   import SeletorSala from './SeletorSala.svelte';
 
   /** `onrodas`: volta à home sem sair da call (ela segue ativa, com a barra "Em call"). */
-  let { store, onrodas }: { store: RoomStore; onrodas?: () => void } = $props();
+  let {
+    store,
+    auth,
+    rodas,
+    chat,
+    onrodas,
+  }: { store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore; onrodas?: () => void } = $props();
 
   const STATUS_LABEL: Record<ConnectionStatus, string> = {
     connected: 'Conectado',
@@ -21,15 +33,50 @@
   };
 
   let devicesOpen = $state(false);
+  let convidarOpen = $state(false);
+  let chatAberto = $state(false);
+  let botaoChat: HTMLButtonElement | undefined = $state();
 
+  // A roda "ao vivo" (calls e papel atualizados por WS) vence o instantâneo guardado na entrada.
+  const roda = $derived(rodas.rodas.find((r) => r.id === store.roda?.id) ?? store.roda);
+  const rodaId = $derived(roda?.id ?? null);
+  const calls = $derived(roda?.calls ?? []);
+  const dono = $derived(roda?.role === 'owner');
+  const naoLidas = $derived(rodaId ? chat.unreadOf(rodaId) : 0);
+
+  $effect(() => {
+    if (rodaId) void rodas.loadMembers(rodaId);
+  });
+
+  // O chat aberto aqui zera o não lido; fechar (ou sair da tela) devolve o estado.
+  $effect(() => {
+    if (!rodaId || !chatAberto) return;
+    const id = rodaId;
+    untrack(() => chat.setOpen(id, true));
+    return () => untrack(() => chat.setOpen(id, false));
+  });
+
+  const avatarKeyOf = (id: string) => (rodaId ? rodas.members[rodaId]?.find((m) => m.userId === id)?.avatarKey : null);
   const volumeOf = (id: string) => store.volumeOf(id);
   const onvolume = (id: string, percent: number) => void store.setParticipantVolume(id, percent);
 
-  const salas = $derived((store.roda?.calls ?? []).map((c) => c.name));
-  const onescolherSala = (sala: string) => {
-    const alvo = store.roda?.calls.find((c) => c.name === sala);
-    if (alvo) void store.trocarCall(alvo);
+  const onescolherCall = (call: Call) => {
+    if (call.id !== store.call?.id) void store.trocarCall(call);
   };
+  async function onadicionarCall(nome: string) {
+    return !!rodaId && (await rodas.addCall(rodaId, nome)) !== null;
+  }
+  const onremoverCall = (call: Call) => void rodas.removeCall(call.id);
+
+  function alternarChat() {
+    if (!rodaId) return;
+    chatAberto = !chatAberto;
+  }
+
+  function fecharChat() {
+    chatAberto = false;
+    botaoChat?.focus();
+  }
 
   function onKey(e: KeyboardEvent) {
     if (!(e.ctrlKey && e.shiftKey)) return;
@@ -40,6 +87,10 @@
     } else if (key === 'd') {
       e.preventDefault();
       void store.toggleDeafen();
+    } else if (key === 'c') {
+      e.preventDefault();
+      if (chatAberto) fecharChat();
+      else alternarChat();
     }
   }
 </script>
@@ -48,7 +99,7 @@
 
 <div class="sala">
   <main class="area-palco" aria-label="Sala {store.roomName}">
-    <Palco participants={store.participants} backend={store.backend} {volumeOf} {onvolume} />
+    <Palco participants={store.participants} backend={store.backend} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
   </main>
 
   <header class="barra" use:arrastavel={{ maximizarComDuploClique: true }}>
@@ -60,9 +111,22 @@
   </header>
 
   <div class="topo">
-    <h1 class="nome-sala">
-      <SeletorSala atual={store.roomName} {salas} ocupado={store.trocando} onescolher={onescolherSala} />
-    </h1>
+    <div class="titulo">
+      {#if roda}<span class="roda-nome">{roda.name}</span>{/if}
+      <h1 class="nome-sala">
+        <SeletorSala
+          atual={store.roomName}
+          atualId={store.call?.id ?? ''}
+          {calls}
+          ocupado={store.trocando}
+          podeGerenciar={dono}
+          erro={rodas.error}
+          onescolher={onescolherCall}
+          onadicionar={onadicionarCall}
+          onremover={onremoverCall}
+        />
+      </h1>
+    </div>
     <div class="acoes">
       {#if onrodas}
         <button type="button" class="quad" aria-label="Ver rodas (a call continua)" onclick={onrodas}>
@@ -85,23 +149,56 @@
     </div>
   {/if}
 
+  {#if chatAberto && rodaId}
+    <div class="painel-chat">
+      <ChatPanel {chat} {rodaId} onclose={fecharChat} />
+    </div>
+  {/if}
+
   <footer class="rodape">
     <ControlBar {store} />
     <button
       type="button"
       class="chat"
-      aria-disabled="true"
-      aria-label="Chat de texto (em breve)"
-      title="Chat de texto · em breve"
+      class:ativo={chatAberto}
+      bind:this={botaoChat}
+      aria-label={chatAberto ? 'Fechar chat de texto' : 'Abrir chat de texto'}
+      aria-expanded={chatAberto}
+      aria-keyshortcuts="Control+Shift+C"
+      title="Chat de texto · Ctrl+Shift+C"
+      onclick={alternarChat}
     >
       <Icon name="chat" size={34} />
+      {#if naoLidas > 0 && !chatAberto}
+        <span class="selo-chat" aria-label="{naoLidas} mensagens não lidas">{naoLidas > 99 ? '99+' : naoLidas}</span>
+      {/if}
     </button>
   </footer>
 
   <div class="sr-only" aria-live="polite" aria-atomic="true">{store.announcement}</div>
 </div>
 
-<DialogoConfiguracoes {store} bind:open={devicesOpen} />
+<DialogoConfiguracoes
+  {store}
+  bind:open={devicesOpen}
+  roda={roda ?? null}
+  erro={rodas.error}
+  onconvidar={() => {
+    devicesOpen = false;
+    convidarOpen = true;
+  }}
+  onsair={() => {
+    devicesOpen = false;
+    if (rodaId) void rodas.leave(rodaId);
+  }}
+  onexcluir={() => {
+    devicesOpen = false;
+    if (rodaId) void rodas.remove(rodaId);
+  }}
+/>
+{#if roda}
+  <ConvidarDialog {roda} {rodas} {auth} bind:open={convidarOpen} />
+{/if}
 
 <style>
   .sala {
@@ -240,18 +337,65 @@
     background: var(--color-placa);
     border: 1px solid var(--color-trilho);
     color: var(--color-nevoa);
-    cursor: not-allowed;
+    transition:
+      background-color 160ms ease,
+      color 160ms ease;
   }
 
-  .chat::after {
-    content: '';
+  .chat:hover,
+  .chat.ativo {
+    background: var(--color-valvula-fundo);
+    color: var(--color-giz);
+  }
+
+  .chat:focus-visible {
+    outline: 2px solid var(--color-giz);
+    outline-offset: 3px;
+  }
+
+  .selo-chat {
     position: absolute;
-    top: 14px;
-    right: 14px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
+    top: -6px;
+    right: -6px;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
     background: #ff2e6e;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
     box-shadow: 0 0 0 3px var(--color-placa);
+  }
+
+  .painel-chat {
+    position: absolute;
+    z-index: 6;
+    top: 120px;
+    right: 40px;
+    bottom: 128px;
+    width: min(380px, calc(100% - 80px));
+    display: flex;
+    flex-direction: column;
+    border-radius: 18px;
+    background: var(--color-placa);
+    border: 1px solid var(--color-trilho);
+    overflow: hidden;
+  }
+
+  .titulo {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .roda-nome {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-nevoa);
   }
 </style>

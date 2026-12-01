@@ -81,6 +81,41 @@ test('login com senha errada mostra o erro do servidor', async ({ page }) => {
   await expect(page.getByRole('alert')).toHaveText(/e-mail ou senha incorretos/i);
 });
 
+test('chat da roda na home: abre, envia e volta sem entrar em call', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Abrir chat da roda' }).click();
+  await expect(page.getByRole('region', { name: 'Chat da roda Roda Demo' })).toBeVisible();
+  await page.getByLabel('Mensagem', { exact: true }).fill('<b>olá</b> pela home');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('log').getByText('<b>olá</b> pela home')).toBeVisible();
+  await expectNoA11yViolations(page);
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Em call' })).toHaveCount(0);
+});
+
+test('na call: chat por atalho e convite por link (o mock é por aba, sem segunda conta)', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: /Roda Demo/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Geral' })).toBeVisible();
+
+  await page.keyboard.press('Control+Shift+C');
+  await expect(page.getByRole('region', { name: 'Chat de texto' })).toBeVisible();
+  await page.getByLabel('Mensagem', { exact: true }).fill('oi na call');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('log').getByText('oi na call')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Abrir chat de texto' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Configurações' }).click();
+  await page.getByRole('button', { name: 'Convidar', exact: true }).click();
+  await page.getByRole('button', { name: 'Gerar link' }).click();
+  const codigo = await page.getByLabel('Link de convite').inputValue();
+  expect(codigo).toContain('/#/convite/');
+  await expectNoA11yViolations(page);
+});
+
 // As jornadas abaixo (entrar numa chamada, mutar, compartilhar tela, trocar de
 // chamada, etc.) dependiam do antigo formulário de nome/senha da sala, que entrava
 // direto numa call. Agora entrar numa call passa pela home (cartões de roda,

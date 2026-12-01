@@ -8,6 +8,7 @@
   import LogoMicro from './components/LogoMicro.svelte';
   import RoomScreen from './components/RoomScreen.svelte';
   import type { AuthStore } from './lib/auth.svelte';
+  import type { ChatStore } from './lib/chat.svelte';
   import { conviteDoHash } from './lib/convite';
   import { animarPara, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_HOME, TAMANHO_SALA } from './lib/janela';
   import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
@@ -19,7 +20,8 @@
     rodas,
     presence,
     store,
-  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore } = $props();
+    chat,
+  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore; chat: ChatStore } = $props();
 
   type FaseSala = 'entrada' | 'abrindo' | 'sala' | 'fechando';
   const DISSOLVER_MS = 380;
@@ -30,9 +32,8 @@
   /** Com uma call ativa, o usuário pode estar vendo a home (a call segue rodando). */
   let naHome = $state(false);
 
-  /** PLACEHOLDER (Tarefa 9): roda cujo chat foi pedido na home. A Tarefa 9 troca isto pelo
-   * painel de chat real; por ora só guarda o id (exposto em `data-chat-roda-id`). */
-  let chatRodaId = $state<string | null>(null);
+  /** Aviso informativo mostrado na home (roda excluída, saída da roda…). */
+  let aviso = $state<string | null>(null);
 
   /** Código de convite pendente (`#/convite/<code>`), lido uma vez no início e mantido
    * em memória até ser resolvido — sobrevive à troca entre login e cadastro. */
@@ -79,6 +80,26 @@
   // Sessão revogada com uma call aberta: não deixa call fantasma.
   $effect(() => {
     if (auth.status === 'signedOut' && store.presente) untrack(() => void store.leave());
+  });
+
+  // Roda excluída/abandonada com a call dela ativa: sai da call e volta à home com aviso.
+  $effect(() => {
+    const id = store.roda?.id;
+    if (!store.presente || !id || !rodas.gone[id]) return;
+    const nota = rodas.noticeFor(id);
+    untrack(() => {
+      aviso = nota;
+      naHome = false;
+      void store.leave();
+    });
+  });
+
+  // Call removida pelo dono enquanto estou nela: cai para a primeira que sobrar.
+  $effect(() => {
+    const atual = store.call;
+    const viva = store.roda ? rodas.rodas.find((r) => r.id === store.roda?.id) : undefined;
+    if (!store.inRoom || !atual || !viva || viva.calls.some((c) => c.id === atual.id)) return;
+    untrack(() => void store.applyCallRemoved(atual.id, viva.calls));
   });
 
   const dentro = $derived(store.presente && !naHome);
@@ -148,7 +169,7 @@
 
 {#if naSala}
   <div class="tela sala" class:fechando={faseSala === 'fechando'}>
-    <RoomScreen {store} onrodas={() => (naHome = true)} />
+    <RoomScreen {store} {auth} {rodas} {chat} onrodas={() => (naHome = true)} />
   </div>
 {:else if auth.status === 'checking'}
   <div class="tela">
@@ -167,14 +188,15 @@
     <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
   </div>
 {:else}
-  <div class="tela" data-chat-roda-id={chatRodaId ?? undefined}>
+  <div class="tela">
     <HomeScreen
       {auth}
       {rodas}
       {presence}
       {store}
+      {chat}
+      bind:aviso
       onentrar={(roda, call) => void entrarNaCall(roda, call)}
-      onchat={(roda) => (chatRodaId = roda.id)}
       onvoltar={() => (naHome = false)}
     />
   </div>

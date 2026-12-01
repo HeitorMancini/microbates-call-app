@@ -8,18 +8,22 @@
   import type { Call, Roda } from '../lib/types';
   import { aplicarDestaque } from '../lib/tema';
   import CriarRoda from './CriarRoda.svelte';
+  import ChatRoda from './ChatRoda.svelte';
   import DialogoConfiguracoes from './DialogoConfiguracoes.svelte';
   import EntrarConvite from './EntrarConvite.svelte';
   import IndicadorAtualizacao from './IndicadorAtualizacao.svelte';
   import PeekRoda from './PeekRoda.svelte';
   import PerfilPainel from './PerfilPainel.svelte';
   import RodaCard from './RodaCard.svelte';
+  import type { ChatStore } from '../lib/chat.svelte';
 
   let {
     auth,
     rodas,
     presence,
     store,
+    chat,
+    aviso = $bindable(null),
     onentrar,
     onchat,
     onvoltar,
@@ -28,12 +32,24 @@
     rodas: RodaStore;
     presence: PresenceStore;
     store: RoomStore;
+    chat: ChatStore;
+    /** Aviso informativo (ex.: "Esta roda foi excluída."), dispensável. */
+    aviso?: string | null;
     /** Entra na call (o dono da navegação sai de outra call antes, se preciso). */
     onentrar: (roda: Roda, call: Call) => void;
-    onchat: (roda: Roda) => void;
+    onchat?: (roda: Roda) => void;
     /** Volta para a tela da call que continua ativa. */
     onvoltar: () => void;
   } = $props();
+
+  // Roda cujo chat está aberto na janela da home (guardada por valor: se a roda sumir, o
+  // aviso ainda precisa do nome/estado até o chat se fechar).
+  let chatRoda = $state<Roda | null>(null);
+
+  function fecharChat(mensagem?: string) {
+    chatRoda = null;
+    if (mensagem) aviso = mensagem;
+  }
 
   // A cor de destaque do usuário (ou a derivada do blob dele) vale para o app inteiro.
   $effect(() => {
@@ -96,6 +112,16 @@
     </div>
   {/if}
 
+  {#if aviso}
+    <div class="aviso informativo" role="status">
+      <span>{aviso}</span>
+      <button type="button" class="botao" onclick={() => (aviso = null)}>Entendi</button>
+    </div>
+  {/if}
+
+  {#if chatRoda}
+    <ChatRoda roda={chatRoda} {chat} onclose={fecharChat} />
+  {:else}
   <main class="metades">
     <h1 class="sr-only">μChat</h1>
     <section class="esquerda" bind:this={perfilEl} aria-label="Seu perfil">
@@ -138,7 +164,10 @@
                 {callAtualId}
                 ontrar={(call) => onentrar(roda, call)}
                 onespiar={() => (peekId = roda.id)}
-                onchat={() => onchat(roda)}
+                onchat={() => {
+                  chatRoda = roda;
+                  onchat?.(roda);
+                }}
               />
             </li>
           {/each}
@@ -172,6 +201,7 @@
       <EntrarConvite {rodas} />
     </section>
   </main>
+  {/if}
 </div>
 
 <CriarRoda {rodas} bind:open={criando} />
@@ -246,6 +276,11 @@
   .aviso {
     background: var(--color-corte-fundo);
     border-color: var(--color-corte);
+  }
+
+  .aviso.informativo {
+    background: var(--color-placa);
+    border-color: var(--color-trilho);
   }
 
   .em-call-texto {

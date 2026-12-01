@@ -4,6 +4,7 @@ import 'blobatar/motion.css';
 import App from './App.svelte';
 import { createBackend } from './lib/api';
 import { AuthStore } from './lib/auth.svelte';
+import { ChatStore } from './lib/chat.svelte';
 import { createMockServerApi } from './lib/mock';
 import { PresenceStore, RodaStore } from './lib/rodas.svelte';
 import { createAuthedRequest } from './lib/serverApi';
@@ -26,10 +27,14 @@ const presence = new PresenceStore(
   createAuthedRequest(serverUrl, (forceRefresh) => auth.accessToken(forceRefresh), fetchImpl),
 );
 const store = new RoomStore(backend, () => auth.accessToken());
+const chat = new ChatStore(serverUrl, (forceRefresh) => auth.accessToken(forceRefresh), rodas, {
+  fetchImpl,
+  self: () => (auth.user ? { id: auth.user.id, displayName: auth.user.displayName } : null),
+});
 
 const app = mount(App, {
   target: document.getElementById('app')!,
-  props: { auth, rodas, presence, store },
+  props: { auth, rodas, presence, store, chat },
 });
 
 export default app;

@@ -143,6 +143,8 @@ export interface RodaSocketHandlers {
   onTokenExpired(): Promise<string>;
   /** A sessão foi revogada (close 4002): desconecta de vez (ex.: `AuthStore.signOut`). */
   onSessionRevoked(): void;
+  /** O socket reabriu depois de uma queda: eventos podem ter sido perdidos. */
+  onReconnected?(): void;
 }
 
 const RECONNECT_BASE_MS = 500;
@@ -162,6 +164,7 @@ export function connectRodaSocket(
   let closed = false;
   let socket: WebSocket | null = null;
   let attempt = 0;
+  let hasOpened = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function backoffMs(): number {
@@ -191,6 +194,8 @@ export function connectRodaSocket(
 
     ws.addEventListener('open', () => {
       attempt = 0;
+      if (hasOpened) handlers.onReconnected?.();
+      hasOpened = true;
     });
     ws.addEventListener('message', (e: MessageEvent) => {
       try {

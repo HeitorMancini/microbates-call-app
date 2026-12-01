@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { AuthStore } from '../lib/auth.svelte';
   import { TAMANHO_SALA } from '../lib/janela';
   import { ordemDeChegada, posicoes, type Modo } from '../lib/roda';
   import { criarEnvelope } from '../lib/voz';
@@ -13,7 +14,11 @@
     backend,
     volumeOf,
     onvolume,
+    auth,
+    avatarKeyOf,
   }: {
+    auth?: AuthStore;
+    avatarKeyOf?: (id: string) => string | null | undefined;
     participants: Participant[];
     backend: Backend;
     volumeOf?: (id: string) => number;
@@ -144,6 +149,8 @@
             onassistir={() => (assistindo = id)}
             {nivel}
             oncontexto={onvolume ? () => abrirAjuste(id) : undefined}
+            {auth}
+            avatarKey={avatarKeyOf?.(id)}
             estilo={estiloDoBlob(id)}
           />
         {/if}

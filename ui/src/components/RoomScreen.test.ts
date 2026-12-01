@@ -2,8 +2,10 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createMockBackend } from '../lib/mock';
+import { RodaStore } from '../lib/rodas.svelte';
 import { RoomStore } from '../lib/room.svelte';
 import type { Call, Roda } from '../lib/types';
+import { criarAuth, criarChat, jsonRes } from '../test/fabrica';
 import RoomScreen from './RoomScreen.svelte';
 
 // jsdom não tem ResizeObserver: o Palco (dentro do RoomScreen) usa a janela de referência 1100×720.
@@ -40,8 +42,13 @@ async function setup(kind?: 'web') {
   if (kind) Object.defineProperty(backend, 'kind', { value: kind });
   const store = new RoomStore(backend, () => Promise.resolve('tok'));
   await store.join(roda, call1, 'ws://h');
-  render(RoomScreen, { store });
-  return { store, user: userEvent.setup() };
+  const auth = criarAuth();
+  const fetchImpl = vi.fn(async () => jsonRes([]));
+  const rodas = new RodaStore('wss://contas.teste', () => Promise.resolve('tok'), { fetchImpl });
+  rodas.rodas = [{ ...roda }];
+  const chat = criarChat(rodas, fetchImpl as unknown as typeof fetch);
+  render(RoomScreen, { store, auth, rodas, chat });
+  return { store, rodas, chat, user: userEvent.setup() };
 }
 
 describe('RoomScreen', () => {
@@ -118,11 +125,43 @@ describe('RoomScreen', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Call 2' })).toBeInTheDocument();
   });
 
-  it('chat está marcado como em breve', async () => {
-    await setup();
-    const chat = screen.getByRole('button', { name: 'Chat de texto (em breve)' });
-    expect(chat).toHaveAttribute('aria-disabled', 'true');
-    expect(chat).toHaveAttribute('title', 'Chat de texto · em breve');
+  it('chat_button_is_enabled_and_toggles_panel', async () => {
+    const { chat, user } = await setup();
+    const botao = screen.getByRole('button', { name: 'Abrir chat de texto' });
+    expect(botao).not.toHaveAttribute('aria-disabled');
+    expect(botao).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(botao);
+    expect(screen.getByRole('region', { name: 'Chat de texto' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fechar chat de texto' })).toHaveAttribute('aria-expanded', 'true');
+    expect(chat.openId).toBe('roda-1');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('region', { name: 'Chat de texto' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Abrir chat de texto' })).toHaveFocus();
+    expect(chat.openId).toBeNull();
+  });
+
+  it('Ctrl+Shift+C alterna o chat sem mexer na call', async () => {
+    const { store, user } = await setup();
+    await user.keyboard('{Control>}{Shift>}c{/Shift}{/Control}');
+    expect(screen.getByRole('region', { name: 'Chat de texto' })).toBeInTheDocument();
+    await user.keyboard('{Control>}{Shift>}c{/Shift}{/Control}');
+    expect(screen.queryByRole('region', { name: 'Chat de texto' })).toBeNull();
+    expect(store.status).toBe('connected');
+  });
+
+  it('mostra o selo de não lidas no botão do chat fechado', async () => {
+    const { rodas } = await setup();
+    rodas.setUnread('roda-1', 3);
+    expect(await screen.findByLabelText('3 mensagens não lidas')).toBeInTheDocument();
+  });
+
+  it('chamadas novas do dono aparecem no seletor da roda ao vivo', async () => {
+    const { rodas, user } = await setup();
+    rodas.rodas = [{ ...roda, calls: [...roda.calls, { id: 'call-4', rodaId: roda.id, name: 'Call 4', position: 3 }] }];
+    await user.click(screen.getByRole('button', { name: 'Call 1' }));
+    expect(await screen.findByRole('menuitemradio', { name: 'Call 4' })).toBeInTheDocument();
   });
 
   it('mostra status só quando não está conectado', async () => {

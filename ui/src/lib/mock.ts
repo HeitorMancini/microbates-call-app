@@ -8,6 +8,7 @@ import type {
   CallPresence,
   DeviceKind,
   Invitation,
+  ChatMessage,
   InviteLink,
   JoinParams,
   Participant,
@@ -375,6 +376,7 @@ export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typ
   const memberships = new Map<string, Set<string>>([[demo.id, new Set([demoRoda.id])]]);
   const invitations = new Map<string, Invitation>();
   const inviteLinks = new Map<string, { rodaId: string; expiresAt: string }>();
+  const messages = new Map<string, ChatMessage[]>();
 
   function userOf(account: MockAccount): AccountUser {
     return {
@@ -565,6 +567,61 @@ export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typ
         return json(invitation);
       }
       if (rest === '/presence' && method === 'GET') return json({ calls: emptyPresence(roda) });
+      if (!memberships.get(account.id)?.has(rodaId)) return errorResponse(403, 'Você não faz parte desta roda.');
+      if (rest === '/members' && method === 'GET') {
+        const members = [...accountsById.values()]
+          .filter((a) => memberships.get(a.id)?.has(rodaId))
+          .map((a) => ({
+            userId: a.id,
+            username: a.username,
+            displayName: a.displayName,
+            role: roda.ownerId === a.id ? 'owner' : 'member',
+            avatarKey: null,
+          }));
+        return json(members);
+      }
+      if (rest === '/read' && method === 'POST') return json(undefined, 204);
+      if (rest.startsWith('/messages')) {
+        const lista = messages.get(rodaId) ?? [];
+        if (method === 'GET') {
+          const limit = Number(url.searchParams.get('limit') ?? 50);
+          const before = url.searchParams.get('before');
+          const fim = before ? lista.findIndex((m) => m.id === before) : lista.length;
+          const pagina = lista.slice(Math.max(0, (fim < 0 ? lista.length : fim) - limit), fim < 0 ? lista.length : fim);
+          return json([...pagina].reverse());
+        }
+        if (method === 'POST') {
+          const b = await body<{ content?: string }>(req);
+          if (!b.content || b.content.trim() === '') return errorResponse(400, 'A mensagem não pode ser vazia.');
+          const mensagem: ChatMessage = {
+            id: randomId('msg'),
+            rodaId,
+            senderId: account.id,
+            senderName: account.displayName,
+            content: b.content,
+            createdAt: new Date().toISOString(),
+            editedAt: null,
+          };
+          messages.set(rodaId, [...lista, mensagem]);
+          return json(mensagem, 201);
+        }
+      }
+    }
+
+    const callMatch = /^\/calls\/([^/]+)$/.exec(path);
+    if (callMatch && method === 'DELETE') {
+      const dona = [...rodas.values()].find((r) => r.calls.some((c) => c.id === callMatch[1]));
+      if (!dona) return errorResponse(404, 'Não encontrado.');
+      if (dona.ownerId !== account.id) return errorResponse(403, 'Só o dono da roda pode remover calls.');
+      if (dona.calls.length <= 1) return errorResponse(409, 'A roda precisa ter pelo menos uma call.');
+      dona.calls = dona.calls.filter((c) => c.id !== callMatch[1]);
+      return json(undefined, 204);
+    }
+
+    const revokeMatch = /^\/invites\/([^/]+)$/.exec(path);
+    if (revokeMatch && method === 'DELETE') {
+      inviteLinks.delete(revokeMatch[1]);
+      return json(undefined, 204);
     }
 
     if (path === '/invitations' && method === 'GET') {

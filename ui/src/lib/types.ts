@@ -159,6 +159,21 @@ export interface CallPresence {
   participants: PresenceParticipant[];
 }
 
+/** `MessageDto` do chat de uma roda; `status` só existe localmente (envio em andamento/falho). */
+export interface ChatMessage {
+  id: string;
+  rodaId: string;
+  senderId: string | null;
+  senderName: string | null;
+  content: string | null;
+  createdAt: string;
+  editedAt: string | null;
+  status?: 'pending' | 'failed';
+}
+
+/** Por que uma roda deixou de estar disponível para esta conta (vira o aviso na home). */
+export type MotivoRodaPerdida = 'excluida' | 'saiu' | 'removido';
+
 /** Eventos de `GET /ws?token=...` (ver CONTRACT.md e `crates/server/src/hub.rs`). O
  * servidor serializa `Event` com `#[serde(tag = "type", rename_all = "camelCase",
  * rename_all_fields = "camelCase")]`: a tag no fio é o nome da variante em camelCase

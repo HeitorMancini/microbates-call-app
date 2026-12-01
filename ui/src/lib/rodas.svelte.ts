@@ -11,6 +11,8 @@ import type {
   Invitation,
   InviteLink,
   InvitePreview,
+  Member,
+  MotivoRodaPerdida,
   Roda,
   RodaEvent,
 } from './types';
@@ -109,8 +111,15 @@ function findRodaWithCall(rodas: Roda[], callId: string): Roda | undefined {
 export class RodaStore {
   rodas = $state<Roda[]>([]);
   invitations = $state<Invitation[]>([]);
+  /** Membros por roda já carregados (lista de convites e avatares dentro da call). */
+  members = $state<Record<string, Member[]>>({});
+  /** Rodas que esta conta perdeu (excluída, saiu, removida) e por quê: vira o aviso na home. */
+  gone = $state<Record<string, MotivoRodaPerdida>>({});
   busy = $state(false);
   error = $state<string | null>(null);
+
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- não reativo: só assinantes internos
+  #listeners = new Set<(event: RodaEvent) => void>();
 
   #currentId = $state<string | null>(null);
   /** Roda selecionada (home/chat); segue `rodas` automaticamente quando ela é atualizada. */
@@ -126,6 +135,57 @@ export class RodaStore {
   ) {
     this.#api = createAuthedRequest(serverUrl, getAccessToken, options.fetchImpl);
     this.#selfUserId = options.selfUserId ?? (() => null);
+  }
+
+  /** Recebe cada evento do WS global (o chat reaproveita este mesmo socket); devolve o cancelamento. */
+  subscribe(listener: (event: RodaEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** Ajusta o contador de não lidas de uma roda (o chat zera ao ler e soma ao receber). */
+  setUnread(rodaId: string, unread: number): void {
+    this.rodas = this.rodas.map((r) => (r.id === rodaId && r.unread !== unread ? { ...r, unread } : r));
+  }
+
+  /** Marca a roda como perdida (some da lista) e guarda o motivo para o aviso. */
+  markGone(rodaId: string, reason: MotivoRodaPerdida): void {
+    this.gone = { ...this.gone, [rodaId]: reason };
+    this.rodas = this.rodas.filter((r) => r.id !== rodaId);
+  }
+
+  /** Aviso em português para uma roda perdida (`null` se ela não foi perdida). */
+  noticeFor(rodaId: string): string | null {
+    switch (this.gone[rodaId]) {
+      case 'excluida':
+        return 'Esta roda foi excluída.';
+      case 'saiu':
+        return 'Você saiu da roda.';
+      case 'removido':
+        return 'Você não faz mais parte desta roda.';
+      default:
+        return null;
+    }
+  }
+
+  async loadMembers(rodaId: string): Promise<void> {
+    try {
+      const list = await this.#api<Member[]>(`/rodas/${rodaId}/members`);
+      this.members = { ...this.members, [rodaId]: list };
+    } catch {
+      // Sem a lista a call só mostra o blob geométrico no lugar da foto.
+    }
+  }
+
+  async revokeInviteLink(code: string): Promise<boolean> {
+    this.error = null;
+    try {
+      await this.#api(`/invites/${code}`, { method: 'DELETE' });
+      return true;
+    } catch (err) {
+      this.error = errorMessageFrom(err);
+      return false;
+    }
   }
 
   /** Escolhe a roda atual (home/chat) por id; `null` para voltar à lista. */
@@ -266,7 +326,7 @@ export class RodaStore {
     this.error = null;
     try {
       await this.#api(`/rodas/${rodaId}/leave`, { method: 'POST' });
-      this.rodas = this.rodas.filter((r) => r.id !== rodaId);
+      this.markGone(rodaId, 'saiu');
       return true;
     } catch (err) {
       this.error = errorMessageFrom(err);
@@ -281,7 +341,7 @@ export class RodaStore {
     this.error = null;
     try {
       await this.#api(`/rodas/${rodaId}`, { method: 'DELETE' });
-      this.rodas = this.rodas.filter((r) => r.id !== rodaId);
+      this.markGone(rodaId, 'excluida');
       return true;
     } catch (err) {
       this.error = errorMessageFrom(err);
@@ -322,6 +382,11 @@ export class RodaStore {
   }
 
   #upsertRoda(roda: Roda) {
+    if (this.gone[roda.id]) {
+      const next = { ...this.gone };
+      delete next[roda.id];
+      this.gone = next;
+    }
     const exists = this.rodas.some((r) => r.id === roda.id);
     this.rodas = exists ? this.rodas.map((r) => (r.id === roda.id ? roda : r)) : [...this.rodas, roda];
   }
@@ -353,18 +418,23 @@ export class RodaStore {
         this.rodas = this.rodas.map((r) =>
           r.id === event.rodaId ? { ...r, memberCount: r.memberCount + 1 } : r,
         );
+        if (this.members[event.rodaId]) void this.loadMembers(event.rodaId);
         break;
       case 'memberLeft':
         if (event.userId === this.#selfUserId()) {
-          this.rodas = this.rodas.filter((r) => r.id !== event.rodaId);
+          this.markGone(event.rodaId, 'saiu');
         } else {
           this.rodas = this.rodas.map((r) =>
             r.id === event.rodaId ? { ...r, memberCount: Math.max(0, r.memberCount - 1) } : r,
           );
+          const lista = this.members[event.rodaId];
+          if (lista) {
+            this.members = { ...this.members, [event.rodaId]: lista.filter((m) => m.userId !== event.userId) };
+          }
         }
         break;
       case 'rodaDeleted':
-        this.rodas = this.rodas.filter((r) => r.id !== event.rodaId);
+        this.markGone(event.rodaId, 'excluida');
         break;
       case 'callAdded':
         this.rodas = this.rodas.map((r) =>
@@ -377,6 +447,7 @@ export class RodaStore {
       default:
         break;
     }
+    for (const listener of this.#listeners) listener(event);
   }
 
   /** Conecta ao WS de eventos e aplica cada evento recebido; `Resync` força um `load()`
@@ -394,6 +465,7 @@ export class RodaStore {
         onEvent: (raw) => {
           const event = raw as RodaEvent;
           if (event && event.type === 'resync') {
+            for (const listener of this.#listeners) listener(event);
             void this.load();
             return;
           }
@@ -401,6 +473,10 @@ export class RodaStore {
         },
         onTokenExpired: () => getAccessToken(true),
         onSessionRevoked,
+        onReconnected: () => {
+          for (const listener of this.#listeners) listener({ type: 'resync' });
+          void this.load();
+        },
       },
       WebSocketImpl,
     );

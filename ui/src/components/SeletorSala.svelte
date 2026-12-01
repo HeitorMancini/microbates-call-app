@@ -1,16 +1,40 @@
 <script lang="ts">
+  import { validateCallName } from '../lib/validation';
+  import type { Call } from '../lib/types';
   import Icon from './Icon.svelte';
 
   let {
+    calls,
+    atualId,
     atual,
-    salas,
     ocupado,
+    podeGerenciar = false,
+    erro = null,
     onescolher,
-  }: { atual: string; salas: readonly string[]; ocupado: boolean; onescolher: (sala: string) => void } = $props();
+    onadicionar,
+    onremover,
+  }: {
+    calls: readonly Call[];
+    atualId: string;
+    /** Nome da call atual (o título do seletor). */
+    atual: string;
+    ocupado: boolean;
+    /** Só o dono da roda adiciona/remove calls. */
+    podeGerenciar?: boolean;
+    /** Erro do servidor ao adicionar/remover (mostrado no menu). */
+    erro?: string | null;
+    onescolher: (call: Call) => void;
+    onadicionar?: (nome: string) => Promise<boolean>;
+    onremover?: (call: Call) => void;
+  } = $props();
 
   let aberto = $state(false);
   let raiz: HTMLDivElement | undefined = $state();
   let botao: HTMLButtonElement | undefined = $state();
+  let adicionando = $state(false);
+  let novoNome = $state('');
+  let erroNome = $state<string | null>(null);
+  let removendoId = $state<string | null>(null);
 
   function abrir() {
     if (ocupado) return;
@@ -19,16 +43,41 @@
 
   function fechar(devolverFoco: boolean) {
     aberto = false;
+    adicionando = false;
+    removendoId = null;
+    novoNome = '';
+    erroNome = null;
     if (devolverFoco) botao?.focus();
   }
 
-  function escolher(sala: string) {
-    onescolher(sala);
+  function escolher(call: Call) {
+    onescolher(call);
+    fechar(true);
+  }
+
+  async function adicionar(e: SubmitEvent) {
+    e.preventDefault();
+    const invalido = validateCallName(novoNome);
+    if (invalido) {
+      erroNome = invalido;
+      return;
+    }
+    erroNome = null;
+    if (await onadicionar?.(novoNome.trim())) fechar(true);
+  }
+
+  function remover(call: Call) {
+    if (removendoId !== call.id) {
+      removendoId = call.id;
+      return;
+    }
+    removendoId = null;
+    onremover?.(call);
     fechar(true);
   }
 
   function aoClicarFora(e: MouseEvent) {
-    if (aberto && raiz && !raiz.contains(e.target as Node)) fechar(false);
+    if (aberto && raiz && !e.composedPath().includes(raiz)) fechar(false);
   }
 
   function aoTeclar(e: KeyboardEvent) {
@@ -37,6 +86,8 @@
       fechar(true);
     }
   }
+
+  const podeRemover = $derived(podeGerenciar && calls.length > 1);
 </script>
 
 <svelte:window onclick={aoClicarFora} onkeydown={aoTeclar} />
@@ -60,17 +111,57 @@
   </button>
   {#if aberto}
     <div class="menu" role="menu">
-      {#each salas as sala (sala)}
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={sala === atual}
-          class:atual={sala === atual}
-          onclick={() => escolher(sala)}
-        >
-          {sala}
-        </button>
+      {#each calls as call (call.id)}
+        <div class="item">
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={call.id === atualId}
+            class:atual={call.id === atualId}
+            onclick={() => escolher(call)}
+          >
+            {call.name}
+          </button>
+          {#if podeRemover}
+            <button
+              type="button"
+              role="menuitem"
+              class="remover"
+              class:confirmar={removendoId === call.id}
+              aria-label={removendoId === call.id ? `Confirmar remoção de ${call.name}` : `Remover ${call.name}`}
+              onclick={() => remover(call)}
+            >
+              {removendoId === call.id ? 'Confirmar' : '×'}
+            </button>
+          {/if}
+        </div>
       {/each}
+      {#if erro}
+        <p class="erro" role="alert">{erro}</p>
+      {/if}
+      {#if podeGerenciar}
+        {#if adicionando}
+          <form class="novo" onsubmit={adicionar}>
+            <input
+              class="campo"
+              type="text"
+              maxlength="64"
+              autocomplete="off"
+              aria-label="Nome da nova call"
+              aria-invalid={erroNome ? 'true' : undefined}
+              bind:value={novoNome}
+            />
+            <button type="submit" class="botao botao-primario">Adicionar</button>
+            {#if erroNome}
+              <p class="erro" role="alert">{erroNome}</p>
+            {/if}
+          </form>
+        {:else}
+          <button type="button" role="menuitem" class="adicionar" onclick={() => (adicionando = true)}>
+            + Adicionar call
+          </button>
+        {/if}
+      {/if}
     </div>
   {/if}
 </div>
@@ -130,6 +221,7 @@
 
   .menu button {
     width: 100%;
+    min-height: 44px;
     padding: 10px 12px;
     border: 0;
     border-radius: 8px;
@@ -138,6 +230,45 @@
     font-size: 15px;
     font-weight: 600;
     text-align: left;
+  }
+
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .menu .item .remover {
+    width: auto;
+    min-width: 44px;
+    text-align: center;
+  }
+
+  .menu .item .remover.confirmar,
+  .menu .item .remover:hover {
+    color: var(--color-corte);
+  }
+
+  .menu .adicionar {
+    color: var(--color-giz);
+  }
+
+  .novo {
+    display: grid;
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .menu .novo button {
+    background: var(--color-valvula);
+    color: var(--color-valvula-texto);
+    text-align: center;
+  }
+
+  .erro {
+    margin: 4px 8px;
+    font-size: 13px;
+    color: var(--color-corte);
   }
 
   .menu button:hover {
