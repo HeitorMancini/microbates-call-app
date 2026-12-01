@@ -3,14 +3,12 @@
 
 use std::time::Duration;
 
-use integration_tests::{find_livekit_server, LiveKitServer, TokenServer, API_SECRET};
+use integration_tests::{build_token, find_livekit_server, LiveKitServer, API_SECRET};
 use sheeshcord_core::{
-    AudioSource, JoinParams, ScreenPreset, ScreenSource, Session, TokenProvider, Transport,
-    TransportEvent,
+    AudioSource, ScreenPreset, ScreenSource, Session, Transport, TransportEvent,
 };
 use sheeshcord_media::{
-    FakeAudio, FakeScreen, HttpTokenProvider, LiveKitTransport, MediaHub, TransportOptions,
-    FAKE_MONITOR_ID,
+    FakeAudio, FakeScreen, LiveKitTransport, MediaHub, TransportOptions, FAKE_MONITOR_ID,
 };
 
 struct Client {
@@ -21,20 +19,9 @@ struct Client {
     session: Session,
 }
 
-async fn join(
-    tokens: &HttpTokenProvider,
-    token_url: &str,
-    access_token: &str,
-    hardware_encoder: bool,
-) -> Client {
-    let creds = tokens
-        .fetch_token(&JoinParams {
-            server_url: token_url.to_owned(),
-            room: "media-it".to_owned(),
-            access_token: access_token.to_owned(),
-        })
-        .await
-        .expect("token");
+async fn join(ws_url: &str, identity: &str, hardware_encoder: bool) -> Client {
+    // `/token` now needs an account and roda membership, so mint the LiveKit token directly.
+    let token = build_token(API_SECRET, "media-it", identity);
     let hub = MediaHub::default();
     let transport = LiveKitTransport::with_options(
         hub.clone(),
@@ -44,10 +31,7 @@ async fn join(
             ..Default::default()
         },
     );
-    let session = transport
-        .connect(&creds.url, &creds.token)
-        .await
-        .expect("connect");
+    let session = transport.connect(ws_url, &token).await.expect("connect");
     Client {
         audio: FakeAudio::new(hub.clone()),
         screen: FakeScreen::new(hub.clone()),
@@ -78,13 +62,9 @@ async fn two_clients_exchange_tone_and_test_pattern() {
     let server = LiveKitServer::start(&bin, &log)
         .await
         .expect("start livekit-server");
-    let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
-        .await
-        .expect("start test token server");
-    let tokens = HttpTokenProvider::default();
 
-    let mut alice = join(&tokens, &token_server.url(), "alice", false).await;
-    let mut bob = join(&tokens, &token_server.url(), "bob", false).await;
+    let mut alice = join(&server.ws_url(), "alice", false).await;
+    let mut bob = join(&server.ws_url(), "bob", false).await;
 
     // Alice was already in the room, so Bob sees her in the initial snapshot or right after.
     let alice_id = alice.session.local_identity.clone();
@@ -194,12 +174,8 @@ async fn screen_share_uses_gpu_encoder_when_available() {
     let server = LiveKitServer::start(&bin, &log)
         .await
         .expect("start livekit-server");
-    let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
-        .await
-        .expect("start test token server");
-    let tokens = HttpTokenProvider::default();
-    let alice = join(&tokens, &token_server.url(), "alice", true).await;
-    let bob = join(&tokens, &token_server.url(), "bob", true).await;
+    let alice = join(&server.ws_url(), "alice", true).await;
+    let bob = join(&server.ws_url(), "bob", true).await;
 
     alice
         .screen
@@ -247,12 +223,8 @@ async fn screen_share_sustains_1080p60_on_gpu() {
     let server = LiveKitServer::start(&bin, &log)
         .await
         .expect("start livekit-server");
-    let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
-        .await
-        .expect("start test token server");
-    let tokens = HttpTokenProvider::default();
-    let alice = join(&tokens, &token_server.url(), "alice", true).await;
-    let bob = join(&tokens, &token_server.url(), "bob", true).await;
+    let alice = join(&server.ws_url(), "alice", true).await;
+    let bob = join(&server.ws_url(), "bob", true).await;
 
     alice
         .screen
@@ -304,12 +276,8 @@ async fn hardware_failure_falls_back_to_software() {
     let server = LiveKitServer::start(&bin, &log)
         .await
         .expect("start livekit-server");
-    let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
-        .await
-        .expect("start test token server");
-    let tokens = HttpTokenProvider::default();
-    let alice = join(&tokens, &token_server.url(), "alice", true).await;
-    let bob = join(&tokens, &token_server.url(), "bob", true).await;
+    let alice = join(&server.ws_url(), "alice", true).await;
+    let bob = join(&server.ws_url(), "bob", true).await;
 
     alice
         .screen

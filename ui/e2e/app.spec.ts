@@ -65,7 +65,7 @@ test('cadastro, criar roda, espiar vazia, hover do avatar e editar perfil', asyn
 
   const avatar = page.getByTestId('perfil-avatar');
   await cartao.hover();
-  await expect(avatar.locator('xpath=..')).toHaveCSS('transform', /matrix/);
+  await expect(avatar).toHaveCSS('transform', /matrix/);
 
   await page.getByRole('button', { name: 'Editar perfil' }).click();
   await page.getByLabel('Nome de exibição').fill('Ana Nova');

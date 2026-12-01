@@ -17,7 +17,7 @@
 
   let texto = $state('');
   let entrada: HTMLTextAreaElement | undefined = $state();
-  let log: HTMLOListElement | undefined = $state();
+  let log: HTMLDivElement | undefined = $state();
 
   const dados = $derived(chat.chatOf(rodaId));
   const tamanho = $derived([...texto].length);
@@ -67,7 +67,8 @@
       <button type="button" class="botao" onclick={() => chat.load(rodaId)}>Tentar de novo</button>
     </div>
   {:else}
-    <ol class="log" role="log" aria-live="polite" aria-label="Mensagens" bind:this={log}>
+    <div class="log" role="log" aria-live="polite" aria-label="Mensagens" bind:this={log}>
+    <ol class="itens">
       {#if dados.hasMore}
         <li class="mais">
           <button type="button" class="botao" disabled={dados.loading} onclick={() => chat.loadOlder(rodaId)}>
@@ -97,6 +98,7 @@
         {/if}
       {/each}
     </ol>
+    </div>
 
     {#if dados.sendError}
       <p class="erro" role="alert">{dados.sendError}</p>
@@ -147,9 +149,15 @@
   .log {
     flex: 1;
     min-height: 0;
-    margin: 0;
     padding: 4px 2px;
     overflow-y: auto;
+  }
+
+  .itens {
+    min-height: 100%;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;

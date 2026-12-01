@@ -433,7 +433,7 @@ export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typ
     const req = new Request(input, init);
     const url = new URL(req.url);
     if (!req.url.startsWith(base)) return fetch(input, init);
-    const path = url.pathname.slice(base.length) || '/';
+    const path = req.url.slice(base.length).split('?')[0] || '/';
     const method = req.method.toUpperCase();
 
     if (path === '/auth/register' && method === 'POST') {
