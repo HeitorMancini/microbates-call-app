@@ -3,6 +3,7 @@
   import type { AuthStore } from '../lib/auth.svelte';
   import { corDoBlob, destaqueDe } from '../lib/cor';
   import { arrastavel } from '../lib/janela';
+  import { preferenciasInterface, type PreferenciasInterface } from '../lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from '../lib/rodas.svelte';
   import type { RoomStore } from '../lib/room.svelte';
   import type { Call, Roda } from '../lib/types';
@@ -23,6 +24,7 @@
     presence,
     store,
     chat,
+    preferencias = preferenciasInterface,
     aviso = $bindable(null),
     onentrar,
     onchat,
@@ -33,6 +35,7 @@
     presence: PresenceStore;
     store: RoomStore;
     chat: ChatStore;
+    preferencias?: PreferenciasInterface;
     /** Aviso informativo (ex.: "Esta roda foi excluída."), dispensável. */
     aviso?: string | null;
     /** Entra na call (o dono da navegação sai de outra call antes, se preciso). */
@@ -90,7 +93,7 @@
 </script>
 
 <div class="home">
-  <header class="barra" use:arrastavel={{ maximizarComDuploClique: true }}>
+  <header class="barra" use:arrastavel={{ maximizarComDuploClique: preferencias.modo === 'expandida' }}>
     <span class="marca"><b>μ</b>Chat</span>
     <IndicadorAtualizacao {store} />
   </header>

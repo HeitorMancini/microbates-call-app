@@ -10,7 +10,8 @@
   import type { AuthStore } from './lib/auth.svelte';
   import type { ChatStore } from './lib/chat.svelte';
   import { conviteDoHash } from './lib/convite';
-  import { animarPara, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_HOME, TAMANHO_SALA } from './lib/janela';
+  import { animarPara, configuracaoHome, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_SALA } from './lib/janela';
+  import { preferenciasInterface, type PreferenciasInterface } from './lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
   import type { RoomStore } from './lib/room.svelte';
   import type { Call, Roda } from './lib/types';
@@ -21,7 +22,8 @@
     presence,
     store,
     chat,
-  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore; chat: ChatStore } = $props();
+    preferencias = preferenciasInterface,
+  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore; chat: ChatStore; preferencias?: PreferenciasInterface } = $props();
 
   type FaseSala = 'entrada' | 'abrindo' | 'sala' | 'fechando';
   const DISSOLVER_MS = 380;
@@ -109,16 +111,19 @@
     untrack(() => coreografar(d));
   });
 
-  const tamanhoFora = () =>
-    auth.status === 'signedIn'
-      ? animarPara(TAMANHO_HOME, { minimo: MINIMO_SALA, redimensionavel: true })
-      : animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
+  function tamanhoFora(modo = preferencias.modo) {
+    if (auth.status !== 'signedIn') return animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
+    const { alvo, opcoes } = configuracaoHome(modo);
+    return animarPara(alvo, opcoes);
+  }
 
   // Entrar/sair da conta fora da call troca a janela entre o card de entrada e a home.
   $effect(() => {
     const status = auth.status;
+    const modo = preferencias.modo;
+    const fase = faseSala;
     untrack(() => {
-      if (faseSala === 'entrada' && status !== 'checking') void tamanhoFora();
+      if (fase === 'entrada' && status !== 'checking') void tamanhoFora(modo);
     });
   });
 
@@ -172,7 +177,7 @@
 
 <FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
 {#if store.backend.kind !== 'web'}
-  <ControlesJanela maximizar={naSala || auth.status === 'signedIn'} />
+  <ControlesJanela maximizar={naSala || (auth.status === 'signedIn' && preferencias.modo === 'expandida')} />
 {/if}
 
 {#if naSala}
@@ -203,6 +208,7 @@
       {presence}
       {store}
       {chat}
+      {preferencias}
       bind:aviso
       onentrar={(roda, call) => void entrarNaCall(roda, call)}
       onvoltar={() => (naHome = false)}
