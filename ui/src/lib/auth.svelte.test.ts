@@ -226,4 +226,86 @@ describe('AuthStore', () => {
     expect(a).toBe(b);
     expect(b).toBe(c);
   });
+
+  describe('falhas de refresh', () => {
+    const seed = () => localStorage.setItem('sheeshcord:conta', JSON.stringify({ sessionId: 'sid-1', refreshToken: 'r-1' }));
+
+    it('rede_fora_ou_5xx_mantem_a_sessao_e_tenta_de_novo', async () => {
+      vi.useFakeTimers();
+      try {
+        seed();
+        let calls = 0;
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+          const url = urlOf(input);
+          if (url === `${BASE}/auth/refresh`) {
+            calls += 1;
+            if (calls === 1) throw new TypeError('Failed to fetch');
+            if (calls === 2) return errRes(502, 'bad gateway');
+            return jsonRes({ accessToken: makeToken('sid-1', nowSeconds() + 900), refreshToken: 'r-2' });
+          }
+          if (url === `${BASE}/me`) return jsonRes({ id: 'user-1', username: 'ana', displayName: 'Ana', accentColor: null, hasAvatar: false });
+          throw new Error(`unexpected ${url}`);
+        });
+        const store = new AuthStore(SERVER, fetchMock as unknown as typeof fetch);
+        await store.restore();
+        expect(store.status).toBe('checking');
+        expect(store.error).toBeTruthy();
+        expect(JSON.parse(localStorage.getItem('sheeshcord:conta')!).refreshToken).toBe('r-1');
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(store.status).toBe('checking');
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(store.status).toBe('signedIn');
+        expect(store.error).toBeNull();
+        expect(JSON.parse(localStorage.getItem('sheeshcord:conta')!).refreshToken).toBe('r-2');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('429_no_refresh_de_meio_de_sessao_nao_desloga', async () => {
+      seed();
+      const fetchMock = vi.fn(async () => errRes(429, 'muitas tentativas'));
+      const store = new AuthStore(SERVER, fetchMock as unknown as typeof fetch);
+      store.status = 'signedIn';
+      await store.restore().catch(() => {});
+      store.status = 'signedIn';
+      await expect(store.accessToken(true)).rejects.toThrow();
+      expect(store.status).toBe('signedIn');
+      expect(localStorage.getItem('sheeshcord:conta')).not.toBeNull();
+      store.status = 'signedOut'; // encerra o timer de retry do restore
+      await store.signOut();
+    });
+
+    it('usa_o_refresh_token_que_outra_aba_gravou_e_serializa_com_locks', async () => {
+      seed();
+      const order: string[] = [];
+      const locks = {
+        request: vi.fn(async (_name: string, cb: () => Promise<unknown>) => {
+          // Outra aba rotaciona o token enquanto esperávamos o lock.
+          localStorage.setItem('sheeshcord:conta', JSON.stringify({ sessionId: 'sid-1', refreshToken: 'r-outra-aba' }));
+          order.push('lock');
+          return cb();
+        }),
+      };
+      Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+      try {
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = urlOf(input);
+          if (url === `${BASE}/auth/refresh`) {
+            order.push(`refresh:${(JSON.parse(init!.body as string) as { refreshToken: string }).refreshToken}`);
+            return jsonRes({ accessToken: makeToken('sid-1', nowSeconds() + 900), refreshToken: 'r-novo' });
+          }
+          return jsonRes({ id: 'user-1', username: 'ana', displayName: 'Ana', accentColor: null, hasAvatar: false });
+        });
+        const store = new AuthStore(SERVER, fetchMock as unknown as typeof fetch);
+        await store.restore();
+        expect(store.status).toBe('signedIn');
+        expect(order.slice(0, 2)).toEqual(['lock', 'refresh:r-outra-aba']);
+        expect(locks.request.mock.calls[0][0]).toBe('sheeshcord:refresh');
+      } finally {
+        delete (navigator as unknown as { locks?: unknown }).locks;
+      }
+    });
+  });
 });

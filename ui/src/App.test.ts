@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { createMockBackend } from './lib/mock';
@@ -14,7 +14,7 @@ class ResizeObserverFalso {
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverFalso);
 
-async function montar() {
+async function montar(entrar = true) {
   const auth = criarAuth();
   vi.spyOn(auth, 'restore').mockResolvedValue();
   const rodas = new RodaStore('wss://contas.teste', () => Promise.resolve('tok'), { fetchImpl: vi.fn() });
@@ -33,7 +33,7 @@ async function montar() {
   );
   const chat = criarChat(rodas);
   render(App, { auth, rodas, presence, store, chat });
-  await store.join(roda, roda.calls[0], 'ws://h');
+  if (entrar) await store.join(roda, roda.calls[0], 'ws://h');
   return { rodas, store, roda };
 }
 
@@ -57,5 +57,17 @@ describe('App', () => {
 
     await vi.waitFor(() => expect(store.call?.id).toBe('c2'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Estudo' })).toBeInTheDocument();
+  });
+
+  it('duplo clique no cartão da call inicia uma única entrada', async () => {
+    const { store, rodas } = await montar(false);
+    rodas.rodas = [criarRoda([criarCall('c1', 'Geral')])];
+    let liberar: (ok: boolean) => void = () => {};
+    const join = vi.spyOn(store, 'join').mockReturnValue(new Promise<boolean>((r) => (liberar = r)));
+    const cartao = await screen.findByRole('button', { name: /Roda Teste/ });
+    await fireEvent.click(cartao);
+    await fireEvent.click(cartao);
+    expect(join).toHaveBeenCalledTimes(1);
+    liberar(true);
   });
 });

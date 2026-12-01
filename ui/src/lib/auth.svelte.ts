@@ -4,7 +4,7 @@
 // access token só em memória, avatar revogado no sign-out).
 
 import { SvelteMap } from 'svelte/reactivity';
-import { errorMessageFrom as errorMessage, request, requestWithRawBody, requestBytes } from './serverApi';
+import { ApiError, errorMessageFrom as errorMessage, request, requestWithRawBody, requestBytes } from './serverApi';
 import { apiBase } from './servidor';
 import { DEFAULT_SERVER_URL, type AccountUser } from './types';
 
@@ -64,6 +64,18 @@ function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
+const REFRESH_LOCK = 'sheeshcord:refresh';
+
+/** Roda `fn` sob um lock entre abas quando `navigator.locks` existe; senão, direto. */
+function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks || typeof locks.request !== 'function') return fn();
+  return locks.request(REFRESH_LOCK, fn) as Promise<T>;
+}
+
+/** Espera entre tentativas de restaurar a sessão sem rede/servidor. */
+const RESTORE_RETRY_MS = [2_000, 5_000, 15_000, 30_000];
+
 export type AuthStatus = 'checking' | 'signedOut' | 'signedIn';
 
 interface AuthResponse {
@@ -86,6 +98,7 @@ export class AuthStore {
   #account: StoredAccount | null = null;
   #accessToken: string | null = null;
   #refreshing: Promise<string> | null = null;
+  #restoreTimer: ReturnType<typeof setTimeout> | null = null;
   #avatarUrls = new SvelteMap<string, string>();
 
   constructor(serverUrl: string = DEFAULT_SERVER_URL, fetchImpl: typeof fetch = (...a) => fetch(...a)) {
@@ -99,7 +112,9 @@ export class AuthStore {
 
   /** Lê `sheeshcord:conta` e tenta restaurar a sessão com um refresh; nunca reenvia senha.
    * Remove a config legada (`sheeshcord:entrada`) de qualquer jeito. */
-  async restore(): Promise<void> {
+  async restore(attempt = 0): Promise<void> {
+    if (this.#restoreTimer) clearTimeout(this.#restoreTimer);
+    this.#restoreTimer = null;
     try {
       localStorage.removeItem(LEGACY_ENTRADA_KEY);
     } catch {
@@ -116,8 +131,20 @@ export class AuthStore {
       await this.#doRefresh();
       await this.#loadMe();
       this.status = 'signedIn';
-    } catch {
-      // `#doRefresh`/`#loadMe` já limpam a sessão e ajustam `error`/`status` no caminho de erro.
+      this.error = null;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        // Sessão inválida (normalmente já limpa por `#doRefresh`).
+        this.#clearSession();
+        this.status = 'signedOut';
+        this.error = errorMessage(err);
+        return;
+      }
+      // Sem rede, 5xx ou 429: mantém a sessão guardada e tenta de novo com espera crescente.
+      this.status = 'checking';
+      this.error = `${errorMessage(err)} Tentando de novo…`;
+      const wait = RESTORE_RETRY_MS[Math.min(attempt, RESTORE_RETRY_MS.length - 1)];
+      this.#restoreTimer = setTimeout(() => void this.restore(attempt + 1), wait);
     }
   }
 
@@ -169,6 +196,8 @@ export class AuthStore {
   }
 
   #clearSession() {
+    if (this.#restoreTimer) clearTimeout(this.#restoreTimer);
+    this.#restoreTimer = null;
     this.#account = null;
     this.#accessToken = null;
     writeStoredAccount(null);
@@ -200,18 +229,30 @@ export class AuthStore {
       throw new Error('Sem sessão para atualizar.');
     }
     try {
-      const res = await this.#req<AuthResponse>('/auth/refresh', {
-        method: 'POST',
-        body: { sessionId: this.#account.sessionId, refreshToken: this.#account.refreshToken },
+      // Serializa entre abas: a rotação do refresh token é de uso único e reutilizar o
+      // antigo revoga a sessão em todas as abas.
+      return await withRefreshLock(async () => {
+        // Outra aba pode ter rotacionado o token enquanto esperávamos o lock.
+        const stored = readStoredAccount();
+        if (stored) this.#account = stored;
+        const account = this.#account!;
+        const res = await this.#req<AuthResponse>('/auth/refresh', {
+          method: 'POST',
+          body: { sessionId: account.sessionId, refreshToken: account.refreshToken },
+        });
+        this.#account = { sessionId: account.sessionId, refreshToken: res.refreshToken };
+        writeStoredAccount(this.#account);
+        this.#accessToken = res.accessToken;
+        return res.accessToken;
       });
-      this.#account = { sessionId: this.#account.sessionId, refreshToken: res.refreshToken };
-      writeStoredAccount(this.#account);
-      this.#accessToken = res.accessToken;
-      return res.accessToken;
     } catch (err) {
-      this.#clearSession();
-      this.status = 'signedOut';
-      this.error = errorMessage(err);
+      // Só um 401/403 do servidor significa sessão inválida; rede fora, 5xx e 429 são
+      // transitórios e mantêm a sessão guardada para uma nova tentativa.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        this.#clearSession();
+        this.status = 'signedOut';
+        this.error = errorMessage(err);
+      }
       throw err;
     }
   }
@@ -239,7 +280,7 @@ export class AuthStore {
       const token = await this.accessToken();
       const bytes = await file.arrayBuffer();
       this.user = await requestWithRawBody<AccountUser>(this.#fetch, this.serverUrl, '/me/avatar', 'PUT', token, bytes);
-            this.avatarVersion += 1;
+      this.avatarVersion += 1;
       return true;
     } catch (err) {
       this.error = errorMessage(err);

@@ -143,16 +143,24 @@
 
   // Abrir uma call a partir de um cartão: se já há outra call ativa, sai dela antes
   // (o LiveKit é uma sala por vez).
+  let entrando = false;
+
   async function entrarNaCall(roda: Roda, call: Call) {
-    if (store.presente) {
-      if (store.call?.id === call.id) {
-        naHome = false;
-        return;
+    if (entrando || store.busy || store.trocando) return;
+    entrando = true;
+    try {
+      if (store.presente) {
+        if (store.call?.id === call.id) {
+          naHome = false;
+          return;
+        }
+        await store.leave();
       }
-      await store.leave();
+      naHome = false;
+      await store.join(roda, call, auth.serverUrl);
+    } finally {
+      entrando = false;
     }
-    naHome = false;
-    await store.join(roda, call, auth.serverUrl);
   }
 
   const naSala = $derived(faseSala === 'sala' || faseSala === 'fechando');
@@ -176,7 +184,7 @@
     <main class="checando">
       <h1 class="sr-only">μChat</h1>
       <LogoMicro tamanho={90} />
-      <p role="status">Carregando…</p>
+      <p role="status">{auth.error ?? 'Carregando…'}</p>
     </main>
   </div>
 {:else if auth.status === 'signedOut'}

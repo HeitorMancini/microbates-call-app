@@ -135,7 +135,8 @@
   }
 </script>
 
-<svelte:window onkeydown={aoTeclar} />
+<!-- Em captura, para o Esc do ajuste marcar o evento antes do handler do RoomScreen (que fecha o chat). -->
+<svelte:window onkeydowncapture={aoTeclar} />
 
 <div class="palco" bind:this={raiz}>
   {#if participants.length === 0}
