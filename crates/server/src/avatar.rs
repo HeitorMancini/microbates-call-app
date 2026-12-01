@@ -141,7 +141,12 @@ impl AvatarStore {
         let final_path = self.dir.join(&key);
         let tmp_path = self.dir.join(format!("{key}.tmp"));
         std::fs::write(&tmp_path, bytes)?;
-        std::fs::rename(&tmp_path, &final_path)?;
+        if let Err(err) = std::fs::rename(&tmp_path, &final_path) {
+            // Don't leave a stray `.tmp` file behind on a failed rename (e.g. a
+            // cross-device `dir`, or a permissions error).
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
         Ok(key)
     }
 

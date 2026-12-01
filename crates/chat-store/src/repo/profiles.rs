@@ -128,23 +128,42 @@ pub async fn update_profile(
 /// Sets (or clears, with `key: None`) a user's avatar file key and returns the *previous*
 /// key (if any), so the caller can delete the old file only after this commits.
 /// `RepoError::NotFound` if the user has no `user_profiles` row.
+///
+/// Uses an explicit `SELECT ... FOR UPDATE` + `UPDATE` inside one transaction (the same
+/// pattern as [`update_profile`]), rather than a single `WITH old AS (SELECT ...) UPDATE
+/// ... RETURNING` statement: in that single-statement form, the `old` CTE's SELECT is
+/// only evaluated once, against the snapshot taken when the statement starts, *before*
+/// the UPDATE acquires its row lock. Two concurrent callers racing for the same row would
+/// then both plan against the same "old" value (whichever waits re-checks the UPDATE's
+/// `WHERE`/target row via `EvalPlanQual`, but does not re-run the CTE), so the second
+/// writer to actually commit could report the *original* value as `previous` even though
+/// the first writer's key is already current -- orphaning the first writer's file forever
+/// (it's never reported as a `previous` key for any caller to delete). Taking the lock
+/// with an explicit `SELECT ... FOR UPDATE` first forces the second transaction to block
+/// until the first commits and then read the first transaction's *actual* committed
+/// value, so each key in a chain of concurrent updates is reported as `previous` by
+/// exactly one caller.
 pub async fn set_avatar_key(
     pool: &PgPool,
     user: Uuid,
     key: Option<&str>,
 ) -> Result<Option<String>, RepoError> {
-    // `old` is evaluated against the pre-statement snapshot, so it captures the value
-    // before this UPDATE overwrites it -- the standard way to get "old value" out of a
-    // single statement in Postgres.
-    let previous = sqlx::query_scalar::<_, Option<String>>(
-        "WITH old AS (SELECT avatar_url FROM user_profiles WHERE user_id = $1) \
-         UPDATE user_profiles SET avatar_url = $2 WHERE user_id = $1 \
-         RETURNING (SELECT avatar_url FROM old)",
-    )
-    .bind(user)
-    .bind(key)
-    .fetch_optional(pool)
-    .await?;
+    let mut tx = pool.begin().await?;
 
-    previous.ok_or(RepoError::NotFound)
+    let previous: Option<String> =
+        sqlx::query_scalar("SELECT avatar_url FROM user_profiles WHERE user_id = $1 FOR UPDATE")
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(RepoError::NotFound)?;
+
+    sqlx::query("UPDATE user_profiles SET avatar_url = $2 WHERE user_id = $1")
+        .bind(user)
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+
+    Ok(previous)
 }

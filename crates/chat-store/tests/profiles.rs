@@ -1,5 +1,7 @@
 mod common;
 
+use std::sync::Arc;
+
 use chat_store::repo::profiles;
 use chat_store::repo::RepoError;
 use common::test_pool;
@@ -71,6 +73,12 @@ async fn update_profile_validates_name_and_accent() {
         .expect("valid update should succeed");
     assert_eq!(profile.display_name, "Alice");
     assert_eq!(profile.accent_color.as_deref(), Some("#ff00aa"));
+
+    // Hex digits are accepted in either case.
+    let profile = profiles::update_profile(&pool, user, None, Some(Some("#ABCDEF")))
+        .await
+        .expect("uppercase hex accent color should be accepted");
+    assert_eq!(profile.accent_color.as_deref(), Some("#ABCDEF"));
 }
 
 #[tokio::test]
@@ -137,4 +145,75 @@ async fn set_avatar_key_returns_previous() {
         .await
         .expect("profile should still exist");
     assert_eq!(profile.avatar_key, None);
+}
+
+/// Two concurrent `set_avatar_key` calls for the same user must never both report the
+/// original value as `previous` (which would orphan whichever key actually lost the
+/// race, since no caller would ever be told to delete it). With the row locked via an
+/// explicit `SELECT ... FOR UPDATE` before the `UPDATE`, exactly one call sees the
+/// original value and the other sees the first call's committed key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_set_avatar_key_never_orphans_a_key() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let pool = Arc::new(pool);
+    let user = create_user(&pool, "dana").await;
+
+    let key_a = "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa.webp";
+    let key_b = "bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb.webp";
+
+    // A two-party barrier releases both writes at the same instant (rather than a fixed
+    // sleep), so they genuinely contend for the profile row's `FOR UPDATE` lock on
+    // separate OS threads (`flavor = "multi_thread"`).
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+
+    let pool_a = pool.clone();
+    let barrier_a = barrier.clone();
+    let handle_a = tokio::spawn(async move {
+        barrier_a.wait().await;
+        profiles::set_avatar_key(&pool_a, user, Some(key_a)).await
+    });
+
+    let pool_b = pool.clone();
+    let barrier_b = barrier.clone();
+    let handle_b = tokio::spawn(async move {
+        barrier_b.wait().await;
+        profiles::set_avatar_key(&pool_b, user, Some(key_b)).await
+    });
+
+    let previous_a = handle_a
+        .await
+        .expect("task a should not panic")
+        .expect("set_avatar_key a should succeed");
+    let previous_b = handle_b
+        .await
+        .expect("task b should not panic")
+        .expect("set_avatar_key b should succeed");
+
+    // Whichever write actually lands last wins the row; its own key is what's now
+    // current, so it can never be the *other* write's `previous` without being orphaned.
+    let profile = profiles::get_profile(&pool, user)
+        .await
+        .expect("profile should still exist");
+    let current = profile.avatar_key.expect("an avatar key should be set");
+    assert!(current == key_a || current == key_b);
+
+    // Every key that is no longer current (the loser's key, and the original `None`)
+    // must appear as exactly one call's `previous` -- i.e. the two `previous` values,
+    // together with `current`, must be `{None, key_a, key_b}` with no duplicates and no
+    // key missing (which would mean it was silently orphaned).
+    let mut seen = vec![
+        previous_a.clone(),
+        previous_b.clone(),
+        Some(current.clone()),
+    ];
+    seen.sort();
+    let mut expected = vec![None, Some(key_a.to_string()), Some(key_b.to_string())];
+    expected.sort();
+    assert_eq!(
+        seen, expected,
+        "previous_a={previous_a:?} previous_b={previous_b:?} current={current:?}: \
+         every key must be reported as a previous exactly once, with none orphaned"
+    );
 }
