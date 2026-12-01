@@ -1,3 +1,4 @@
+use chat_store::email_verification::VerificationKey;
 use chat_store::keyring::Keyring;
 use server::{AppState, Config, Hub, Limiter};
 use sqlx::postgres::PgPoolOptions;
@@ -27,6 +28,31 @@ async fn main() {
             std::process::exit(2);
         }
     };
+
+    let verification_key = match VerificationKey::from_env() {
+        Ok(key) => key,
+        Err(e) => {
+            tracing::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let email_client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+    {
+        Ok(client) => client,
+        Err(e) => {
+            tracing::error!("failed to initialize email client: {e}");
+            std::process::exit(2);
+        }
+    };
+    let email_sender = std::sync::Arc::new(server::email::ResendEmailSender::new(
+        email_client,
+        config.resend_api_key.clone(),
+        config.resend_from.clone(),
+    ));
 
     let pool = match PgPoolOptions::new()
         .max_connections(10)
@@ -73,6 +99,8 @@ async fn main() {
     let state = AppState {
         pool,
         keyring,
+        verification_key,
+        email_sender,
         config,
         hub: Hub::default(),
         limiter: Limiter::new(),

@@ -2,6 +2,33 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Executor, PgPool};
 use std::str::FromStr;
 
+pub const TEST_RESEND_API_KEY: &str = "re_test_not_a_secret";
+
+pub fn test_verification_key() -> chat_store::email_verification::VerificationKey {
+    chat_store::email_verification::VerificationKey::from_lookup(|_| Some(hex::encode([18u8; 32])))
+        .expect("test verification key")
+}
+
+#[derive(Default)]
+pub struct RecordingEmailSender {
+    pub emails: std::sync::Mutex<Vec<server::email::VerificationEmail>>,
+    pub failure: std::sync::Mutex<Option<server::email::EmailSendError>>,
+}
+
+#[async_trait::async_trait]
+impl server::email::VerificationEmailSender for RecordingEmailSender {
+    async fn send(
+        &self,
+        email: &server::email::VerificationEmail,
+    ) -> Result<(), server::email::EmailSendError> {
+        self.emails.lock().unwrap().push(email.clone());
+        match *self.failure.lock().unwrap() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Opens a fresh temp-directory-backed `AvatarStore` for a test's `AppState`. Each call
 /// gets its own directory (named after a fresh UUID) so concurrent tests never collide.
 /// Not every test binary that includes this `common` module calls it (e.g. `profile_http`

@@ -40,6 +40,7 @@ fn test_config() -> Config {
     map.insert("LIVEKIT_API_KEY", "devkey");
     map.insert("LIVEKIT_API_SECRET", "devsecretdevsecretdevsecretdevsecret");
     map.insert("LIVEKIT_URL", "ws://127.0.0.1:7880");
+    map.insert("RESEND_API_KEY", common::TEST_RESEND_API_KEY);
     Config::from_lookup(move |name| map.get(name).map(|v| (*v).to_owned()))
         .expect("config should load")
 }
@@ -54,6 +55,8 @@ fn app_with_avatar_dir(pool: PgPool, dir: PathBuf) -> Router {
     let state = AppState {
         pool,
         keyring: test_keyring(),
+        verification_key: common::test_verification_key(),
+        email_sender: std::sync::Arc::new(common::RecordingEmailSender::default()),
         config: test_config(),
         hub: Hub::default(),
         limiter: Limiter::new(),

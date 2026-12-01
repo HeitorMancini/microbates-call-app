@@ -41,6 +41,7 @@ fn test_config(ws_session_poll_secs: Option<&str>) -> Config {
     map.insert("LIVEKIT_API_KEY", "devkey");
     map.insert("LIVEKIT_API_SECRET", "devsecretdevsecretdevsecretdevsecret");
     map.insert("LIVEKIT_URL", "ws://127.0.0.1:7880");
+    map.insert("RESEND_API_KEY", common::TEST_RESEND_API_KEY);
     map.insert("PUBLIC_APP_URL", "https://chat.example.test");
     if let Some(secs) = ws_session_poll_secs {
         map.insert("WS_SESSION_POLL_SECS", secs);
@@ -60,6 +61,8 @@ async fn spawn_server(
     let state = AppState {
         pool,
         keyring: test_keyring(),
+        verification_key: common::test_verification_key(),
+        email_sender: std::sync::Arc::new(common::RecordingEmailSender::default()),
         config: test_config(ws_session_poll_secs),
         hub: Hub::default(),
         limiter: Limiter::new(),

@@ -50,6 +50,7 @@ fn test_config(livekit_api_url: &str) -> Config {
         "devsecretdevsecretdevsecretdevsecret".to_owned(),
     );
     map.insert("LIVEKIT_URL", "ws://127.0.0.1:7880".to_owned());
+    map.insert("RESEND_API_KEY", common::TEST_RESEND_API_KEY.to_owned());
     map.insert("LIVEKIT_API_URL", livekit_api_url.to_owned());
     Config::from_lookup(move |name| map.get(name).cloned()).expect("config should load")
 }
@@ -206,6 +207,8 @@ fn app(pool: PgPool, fake_url: &str) -> Router {
     let state = AppState {
         pool,
         keyring: test_keyring(),
+        verification_key: common::test_verification_key(),
+        email_sender: std::sync::Arc::new(common::RecordingEmailSender::default()),
         config,
         hub: Hub::default(),
         limiter: Limiter::new(),
