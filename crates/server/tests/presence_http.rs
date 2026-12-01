@@ -412,7 +412,7 @@ async fn unknown_identity_is_skipped_not_leaked() {
 }
 
 #[tokio::test]
-async fn viewer_identity_collapses_to_its_user() {
+async fn viewer_identity_is_excluded_when_the_same_user_is_also_a_real_participant() {
     let Some(pool) = test_pool().await else {
         return;
     };
@@ -435,9 +435,45 @@ async fn viewer_identity_collapses_to_its_user() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
+    // The `viewer~<id>` identity itself must never be listed (it's the subscribe-only
+    // WebView viewer, not a person in the call); only the real `<id>` participant shows,
+    // and exactly once.
     let participants = body["calls"][0]["participants"].as_array().unwrap();
     assert_eq!(participants.len(), 1);
     assert_eq!(participants[0]["userId"], owner_id.to_string());
+}
+
+#[tokio::test]
+async fn viewer_only_identity_is_not_listed_as_a_participant() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let (fake_url, fake) = start_fake_livekit().await;
+
+    let (owner_token, owner_id) = register(app(pool.clone(), &fake_url), "fifi").await;
+    let roda = chat_store::repo::rodas::create_roda(&pool, owner_id, "Roda F2")
+        .await
+        .unwrap();
+    let call = roda.calls[0].clone();
+    // Only the viewer identity is present (e.g. the owner opened the WebView viewer but
+    // hasn't actually joined the call as a native participant).
+    fake.set_participants(
+        &format!("call-{}", call.id),
+        vec![format!("viewer~{owner_id}")],
+    );
+
+    let (status, body) = send(
+        app(pool, &fake_url),
+        authed_get(&format!("/rodas/{}/presence", roda.id), &owner_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let participants = body["calls"][0]["participants"].as_array().unwrap();
+    assert!(
+        participants.is_empty(),
+        "a viewer-only identity must not surface as a participant: {participants:?}"
+    );
 }
 
 #[tokio::test]

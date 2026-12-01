@@ -264,18 +264,19 @@ struct CallPresenceDto {
     participants: Vec<ParticipantDto>,
 }
 
-/// `<user_id>` or `viewer~<user_id>` -> `user_id`; anything else is `None` (skipped by
-/// callers, never surfaced).
+/// `<user_id>` -> `user_id`; anything else (including `viewer~<user_id>`, handled
+/// separately by `resolve_participants`) is `None`.
 fn parse_user_id(raw: &str) -> Option<Uuid> {
-    let stripped = raw
-        .strip_prefix(livekit::VIEWER_IDENTITY_PREFIX)
-        .unwrap_or(raw);
-    Uuid::parse_str(stripped).ok()
+    Uuid::parse_str(raw).ok()
 }
 
 /// Maps raw LiveKit identities to the member-only, deduplicated participant list a
-/// response actually carries. Identities that don't parse, or that parse to a user who
-/// isn't a member of this roda, are silently dropped.
+/// response actually carries. `viewer~`-prefixed identities are the subscribe-only video
+/// viewer the WebView opens alongside the native participant (see
+/// `livekit::VIEWER_IDENTITY_PREFIX`/`crates/media`'s `is_viewer` roster filter) and are
+/// never listed as participants, not even merged into their user's entry. Identities
+/// that don't parse, or that parse to a user who isn't a member of this roda, are
+/// silently dropped.
 fn resolve_participants(
     identities: &[Identity],
     members: &HashMap<Uuid, (String, Option<String>)>,
@@ -283,6 +284,9 @@ fn resolve_participants(
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for Identity(raw) in identities {
+        if raw.starts_with(livekit::VIEWER_IDENTITY_PREFIX) {
+            continue;
+        }
         let Some(user_id) = parse_user_id(raw) else {
             continue;
         };
