@@ -69,7 +69,7 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Maximizar' })).toBeInTheDocument();
     h.preferencias.setModo('compacta');
     await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 420, minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
     ));
     expect(screen.queryByRole('button', { name: 'Maximizar' })).toBeNull();
     const conta = h.auth.user;
@@ -83,7 +83,7 @@ describe('App', () => {
     h.auth.status = 'signedIn';
     await screen.findByRole('heading', { name: 'Suas rodas' });
     expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 420, minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
     );
   });
 
@@ -100,7 +100,7 @@ describe('App', () => {
     expect(sair).not.toHaveBeenCalled();
     expect(h.store.presente).toBe(true);
     expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 420, minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
     );
   });
 
@@ -111,7 +111,7 @@ describe('App', () => {
     h.preferencias.setModo('compacta');
     await screen.findByRole('heading', { name: 'Suas rodas' });
     await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 420, minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
     ));
   });
   it('RodaDeleted_returns_to_home_with_notice', async () => {

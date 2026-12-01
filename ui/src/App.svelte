@@ -18,6 +18,7 @@
   import type { RoomStore } from './lib/room.svelte';
   import type { Call, Roda } from './lib/types';
   import { aplicarDestaque, destaqueDoPerfil } from './lib/tema';
+  import { estadoTransicao } from './lib/transicao-janela.svelte';
 
   let {
     auth,
@@ -185,7 +186,7 @@
 {/if}
 
 <div class="camada-fundo" style:opacity={auth.status === 'signedIn' && !naSala && !conviteCodigo ? 0.42 : 1}>
-  <FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
+  <FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} redimensionando={estadoTransicao.ativa} />
 </div>
 {#if store.backend.kind !== 'web' && (naSala || auth.status !== 'signedIn' || conviteCodigo)}
   <ControlesJanela maximizar={naSala || (auth.status === 'signedIn' && preferencias.modo === 'expandida')} />

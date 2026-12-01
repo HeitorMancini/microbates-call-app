@@ -6,8 +6,11 @@
   const CW = 6;
   const CH = 9;
 
-  let { escuro = false }: { escuro?: boolean } = $props();
+  let { escuro = false, redimensionando = false }: { escuro?: boolean; redimensionando?: boolean } = $props();
   let canvas = $state<HTMLCanvasElement>();
+  let controlarResize = $state<((ativo: boolean) => void) | null>(null);
+
+  $effect(() => controlarResize?.(redimensionando));
 
   $effect(() => {
     const abertura = fundo.ligado ? fundo.abertura : null;
@@ -38,6 +41,9 @@
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const atlas = new Map<string, HTMLCanvasElement>();
     let t = 0;
+    let automatico = false;
+    let pendente = false;
+    let esperaResize: ReturnType<typeof setTimeout> | undefined;
 
     function bitmap(ch: string, cor: string): HTMLCanvasElement {
       const chave = ch + cor;
@@ -83,23 +89,44 @@
 
     function medir() {
       const { width, height } = el.getBoundingClientRect();
+      const novaLargura = Math.max(1, Math.round(width));
+      const novaAltura = Math.max(1, Math.round(height));
+      if (el.width === novaLargura && el.height === novaAltura && desenhados.length) return;
       // Resolução 1:1 (sem escala por dpr): o fundo é decorativo e o custo de
       // pintar em tela cheia/maximizada era o que travava o app.
-      el.width = Math.max(1, Math.round(width));
-      el.height = Math.max(1, Math.round(height));
+      el.width = novaLargura;
+      el.height = novaAltura;
       visCols = Math.min(cols, Math.ceil(width / CW));
       visRows = Math.min(rows, Math.ceil(height / CH));
       desenhados = new Array(visCols * visRows).fill('\0');
       quadro();
     }
-    const ro = new ResizeObserver(medir);
+    function consolidar() {
+      clearTimeout(esperaResize);
+      pendente = false;
+      medir();
+    }
+
+    controlarResize = (ativo) => {
+      const anterior = automatico;
+      automatico = ativo;
+      if (ativo) clearTimeout(esperaResize);
+      else if (anterior) consolidar();
+    };
+    const ro = new ResizeObserver((entradas) => {
+      const medida = entradas?.[0]?.contentRect;
+      if (medida && Math.round(medida.width) === el.width && Math.round(medida.height) === el.height) return;
+      pendente = true;
+      clearTimeout(esperaResize);
+      if (!automatico) esperaResize = setTimeout(consolidar, 120);
+    });
     ro.observe(el);
     medir();
 
     const timer = quieto
       ? undefined
       : setInterval(() => {
-          if (document.hidden) return;
+          if (document.hidden || automatico || pendente) return;
           t++;
           quadro();
         }, 125);
@@ -107,6 +134,8 @@
     return () => {
       ro.disconnect();
       clearInterval(timer);
+      clearTimeout(esperaResize);
+      controlarResize = null;
     };
   });
 </script>

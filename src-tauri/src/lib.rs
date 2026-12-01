@@ -5,6 +5,7 @@
 pub mod model;
 pub mod room;
 pub mod update;
+mod window_bounds;
 
 use std::sync::Arc;
 
@@ -250,6 +251,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            window_bounds::set_window_bounds,
             join_room,
             update_access_token,
             leave_room,
