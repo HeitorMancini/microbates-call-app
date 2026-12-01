@@ -1,14 +1,19 @@
 # μChat (microchat)
 
-App desktop (Windows) de **voz + compartilhamento de tela** para um grupo pequeno
-de amigos (~7 pessoas) jogando juntos. O servidor de mídia (LiveKit) roda num
-**home lab Ubuntu** (Docker Compose), exposto em `https://live.microbates.com:8443`, protegido por uma **senha do grupo**.
+App desktop (Windows) de **voz + compartilhamento de tela + chat de texto** para pequenos
+grupos de amigos ("rodas"), com contas (usuário/e-mail/senha) em vez de uma senha
+compartilhada. O servidor (LiveKit + contas/rodas em Postgres) roda num **home lab
+Ubuntu** (Docker Compose), exposto em `https://live.microbates.com:8443`.
 
 ## Visão geral
 
-- Entrar com um nome e escolher entre as salas **Call 1, Call 2 e Call 3** (trocar de sala não passa pelo login).
-- Ver quem está na sala numa **roda de blobs** (cada pessoa é o blob gerado pelo nome, o mesmo da tela de login),
-  com efeito de brilho em quem está falando; mutar/ensurdecer.
+- Criar uma conta e entrar; criar uma **roda** (começa com um chat de texto e uma
+  chamada de voz "Geral") ou entrar numa roda existente por convite (nome de usuário ou link).
+- Uma roda pode ter várias chamadas de voz (independentes do chat de texto); a home mostra
+  um card por roda, com **espiar** (ver quem está em cada chamada sem entrar) e **chat**
+  (conversar sem entrar na chamada), além da chamada atual continuando em segundo plano.
+- Ver quem está na chamada numa **roda de blobs** (cada pessoa é o blob gerado do avatar, ou
+  a foto de perfil, se tiver uma), com efeito de brilho em quem está falando; mutar/ensurdecer.
 - Ao assistir a uma tela, ela vira o palco e os blobs passam para uma fileira no topo (botão para voltar à roda; F = tela cheia).
 - Escolher microfone/saída de áudio.
 - Compartilhar um monitor ou janela (presets 1080p30, 1080p60, 720p30) e assistir à tela dos outros.
@@ -20,29 +25,31 @@ de amigos (~7 pessoas) jogando juntos. O servidor de mídia (LiveKit) roda num
 ```
 ┌──────────────── App (Tauri 2) ────────────────┐        ┌─ Home lab (live.microbates.com) ──┐
 │ ui/  Svelte 5 + TS  (só renderiza estado)     │ HTTPS  │ Caddy :8443 (TLS automático)      │
-│        ▲ eventos room://*      │ invoke(...)  │───────►│  /token,/health → token-server    │
-│ src-tauri/  comandos/eventos ──┴──────────────┤  WSS   │  resto (/rtc)   → livekit :7880   │
-│ crates/core   máquina de estados da sala      │───────►│                                   │
-│ crates/media  áudio (cpal/opus), tela (WGC),  │ WebRTC │ livekit-server                    │
+│        ▲ eventos room://*      │ invoke(...)  │───────►│  /auth,/rodas,/token,… → server   │
+│ src-tauri/  comandos/eventos ──┴──────────────┤  WSS   │  resto (/rtc)          → livekit   │
+│ crates/core   máquina de estados da sala      │───────►│  server ──► postgres (contas,     │
+│ crates/media  áudio (cpal/opus), tela (WGC),  │ WebRTC │            rodas, mensagens)       │
 │               SDK Rust do LiveKit (libwebrtc) ├───────►│  UDP 50000–50200 · TCP 7881       │
 └───────────────────────────────────────────────┘        └───────────────────────────────────┘
 ```
 
 | Pasta                       | Conteúdo                                                                 |
 | --------------------------- | ------------------------------------------------------------------------ |
-| `ui/`                       | Interface Svelte 5 + Tailwind (login, roda de blobs, palco de tela); `?mock=1` usa um backend falso (sem Tauri) |
+| `ui/`                       | Interface Svelte 5 + Tailwind (conta, home de rodas, chamada, chat); `?mock=1` usa um backend falso (sem Tauri) |
 | `docs/`                     | Planos e specs de design (ex.: tela da call em roda, codificação de tela na GPU) |
 | `src-tauri/`                | Shell Tauri: comandos e eventos definidos em [`CONTRACT.md`](CONTRACT.md) |
 | `crates/core`               | Estado da sala, reconexão, traits `Transport`/`AudioSource`/`ScreenSource` |
 | `crates/media`              | Implementações reais (áudio, captura de tela, LiveKit) + fontes sintéticas |
-| `crates/token-server`       | Axum: `GET /health`, `POST /token`                                        |
-| `crates/integration-tests`  | Testes contra um `livekit-server` real + token-server                    |
+| `crates/chat-store`         | Persistência/criptografia em Postgres: contas, sessões, rodas, mensagens  |
+| `crates/server`             | Axum: contas, rodas, convites, mensagens, presença e `POST /token` (ver [`CONTRACT.md`](CONTRACT.md)) |
+| `crates/integration-tests`  | Testes contra um `livekit-server` real                                    |
 | `crates/load-test`          | Teste de carga/qualidade headless ([README](crates/load-test/README.md))   |
-| `deploy/`                   | Docker Compose do servidor (LiveKit + token-server + Caddy) ([README](deploy/README.md)) |
-| `.github/workflows/`        | `ci.yml` (testes), `deploy.yml` (imagem do token-server no GHCR), `release.yml` (instalador) |
+| `deploy/`                   | Docker Compose do servidor (LiveKit + Postgres + server + Caddy) ([README](deploy/README.md)) |
+| `.github/workflows/`        | `ci.yml` (testes), `deploy.yml` (imagem do server no GHCR), `release.yml` (instalador) |
 
-Fluxo: UI → `join_room` → core pede token ao token-server → conecta no LiveKit →
-eventos (`room://state`, `room://participants`) voltam para a UI. O vídeo da tela é recebido
+Fluxo: UI → login/cadastro no `server` → lista de rodas → `join_room` → core pede um
+token LiveKit ao `server` (exige ser membro da roda) → conecta no LiveKit → eventos
+(`room://state`, `room://participants`) voltam para a UI. O vídeo da tela é recebido
 direto no WebView por `livekit-client` (`viewer_credentials` → token `viewer~`), num `<video>`.
 
 ## Requisitos (desenvolvimento)
@@ -74,8 +81,17 @@ Local (desenvolvimento), em dois terminais:
 ```powershell
 livekit-server --config deploy\livekit.dev.yaml --node-ip 127.0.0.1
 $env:LIVEKIT_API_KEY = "devkey"; $env:LIVEKIT_API_SECRET = "devsecretdevsecretdevsecretdevsecret"
-$env:LIVEKIT_URL = "ws://127.0.0.1:7880"; cargo run -p token-server   # http://127.0.0.1:7881
+$env:LIVEKIT_URL = "ws://127.0.0.1:7880"
+$env:DATABASE_URL = "postgres://postgres@localhost:5432/postgres"
+$env:JWT_SECRET = "dev-jwt-secret-com-pelo-menos-32-bytes"
+$env:APP_HMAC_KEY = "dev"; $env:APP_DATA_KEY_V1 = "dev"   # veja crates/chat-store/README.md para o formato real
+cargo run -p server   # http://127.0.0.1:7890
 ```
+
+`server` exige um Postgres com as migrações do `chat-store` (`cargo run -p server` roda as
+migrações sozinho na subida). Veja a lista completa de variáveis de ambiente, como gerá-las
+e o que elas protegem em [`deploy/.env.example`](deploy/.env.example) e
+[`deploy/README.md`](deploy/README.md).
 
 ### 2. App
 
@@ -131,9 +147,11 @@ O service worker se atualiza sozinho (sem OTA).
 
 1. Instale o μChat pelo instalador da [última release](https://github.com/HeitorMancini/microbates-call-app/releases)
    (reinstalar uma versão nova atualiza a existente; quem tinha o antigo "Sheeshcord" pode
-   desinstalá-lo depois — nome e senha salvos continuam).
-2. Informe seu nome e a **senha da sala**. O servidor (`wss://live.microbates.com:8443`) é fixo;
-   a sala (`Call 1`, `Call 2` ou `Call 3`) pode ser trocada dentro da call pelo seletor no topo.
+   desinstalá-lo depois).
+2. Crie uma conta (usuário/e-mail/senha) ou entre com uma existente. O servidor
+   (`wss://live.microbates.com:8443`) é fixo. Crie uma roda ou entre numa pelo link/código
+   de convite ou aceitando um convite por nome de usuário; dentro de uma roda, troque entre
+   as chamadas de voz pelo seletor no topo.
 3. Sem áudio/vídeo? Veja se `https://live.microbates.com:8443/health` responde `{"status":"ok"}`
    e a seção de problemas em [`deploy/README.md`](deploy/README.md).
 
@@ -145,7 +163,7 @@ da banda de saída do servidor (o upload da internet de casa).
 | Nível        | Comando                                                         | Observações |
 | ------------ | --------------------------------------------------------------- | ----------- |
 | Lint/format  | `cargo fmt --all -- --check` · `cargo clippy --workspace --all-targets -- -D warnings` · `pnpm lint` | |
-| Unit Rust    | `cargo test --workspace`                                         | core, token-server, load-test… |
+| Unit Rust    | `cargo test --workspace`                                         | core, server, chat-store, load-test… (testes de Postgres pulam sem `TEST_DATABASE_URL`) |
 | Integração   | `cargo test -p integration-tests`                                | sobe um `livekit-server` local; **pula** com `SKIPPED` se ausente |
 | Unit UI      | `pnpm test`                                                      | Vitest + Testing Library |
 | E2E UI       | `pnpm --filter @sheeshcord/ui exec playwright install chromium` e `pnpm test:e2e` | Playwright contra o Vite em `?mock=1` |
@@ -158,20 +176,22 @@ limite configurado não for atingido. Perda/latência podem ser simuladas com
 
 ### CI (GitHub Actions, `windows-latest`)
 
-- **rust**: fmt, clippy `-D warnings`, `cargo test --workspace` com `livekit-server` v1.13.11 baixado da release oficial;
+- **rust**: fmt, clippy `-D warnings`, `cargo test --workspace` com `livekit-server` v1.13.11
+  e um Postgres local (`TEST_DATABASE_URL`) para os testes de `chat-store`/`server`;
 - **frontend**: `pnpm install`, lint, Vitest, build;
 - **e2e**: Playwright (Chromium) contra o Vite `?mock=1`; relatório HTML como artefato `playwright-report`;
 - **tauri-build**: gera o instalador NSIS (artefato `sheeshcord-windows-installer`);
 - **load**: só em `workflow_dispatch` ou semanalmente (segunda 06:00 UTC); artefato `load-report`.
 
-Outros workflows: **deploy.yml** (push em `main` mexendo no token-server: imagem
+Outros workflows: **deploy.yml** (push em `main` mexendo no server/chat-store: imagem
 x86_64 no GHCR; o servidor baixa sozinho, veja `deploy/README.md`) e **release.yml** (tag `v*` → instalador no Release).
 
 ## Limitações conhecidas
 
 - Somente Windows (captura via Windows Graphics Capture; instalador NSIS).
 - Sem TURN: quem estiver numa rede que bloqueia UDP usa ICE/TCP (porta 7881), com latência maior.
-- A senha do grupo fica salva em texto puro no `localStorage` do app.
+- A sessão (refresh token) fica salva em texto puro no `localStorage` do app
+  (`sheeshcord:conta`); a senha da conta em si nunca é persistida no cliente.
 - O SDK Rust do LiveKit tem menos recursos que o JS (simulcast depende da versão do
   libwebrtc embutido; a tela codificada na GPU é publicada sem simulcast).
 - A tela é codificada na GPU via Media Foundation (NVIDIA NVENC, AMD AMF, Intel QSV), na

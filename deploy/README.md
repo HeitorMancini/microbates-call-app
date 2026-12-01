@@ -1,18 +1,19 @@
 # Servidor do Sheeshcord na Oracle Cloud (Always Free)
 
-Stack: **LiveKit** (SFU de mídia) + **token-server** (gera tokens, exige a senha do grupo) +
+Stack: **LiveKit** (SFU de mídia) + **Postgres 16** (contas, rodas, mensagens) +
+**server** (contas, rodas, convites, mensagens, presença e tokens do LiveKit) +
 **Caddy** (HTTPS automático) em Docker Compose, numa VM ARM gratuita, acessível em
 `https://live.microbates.com`.
 
 ```
-App ──HTTPS/WSS :443──► Caddy ──/token,/health──► token-server 127.0.0.1:7890
-                              └─resto (/rtc)───► livekit 127.0.0.1:7880
-App ──UDP 50000–50200 / TCP 7881──────────────► livekit (mídia WebRTC)
+App ──HTTPS/WSS :443──► Caddy ──/auth,/rodas,/token,…──► server 127.0.0.1:7890 ──► postgres 127.0.0.1:5432
+                              └─resto (/rtc)───────────► livekit 127.0.0.1:7880
+App ──UDP 50000–50200 / TCP 7881──────────────────────► livekit (mídia WebRTC)
 ```
 
 | Arquivo              | Para quê                                                        |
 | -------------------- | --------------------------------------------------------------- |
-| `docker-compose.yml` | Os 3 serviços (rede `host`)                                     |
+| `docker-compose.yml` | Os 4 serviços (rede `host`): `postgres`, `livekit`, `server`, `caddy` |
 | `livekit.yaml`       | Config de produção do LiveKit (chaves vêm do `.env`)            |
 | `Caddyfile`          | Roteamento e TLS                                                |
 | `.env.example`       | Modelo das variáveis secretas (copie para `.env` na VM)         |
@@ -58,10 +59,13 @@ origem `0.0.0.0/0`:
 | Protocolo | Porta(s)      | Uso                                      |
 | --------- | ------------- | ---------------------------------------- |
 | TCP       | 80            | Let's Encrypt (emissão do certificado)   |
-| TCP       | 443           | HTTPS/WSS (token + sinalização)          |
+| TCP       | 443           | HTTPS/WSS (contas/rodas/token + sinalização) |
 | UDP       | 443           | HTTP/3 (opcional)                        |
 | TCP       | 7881          | WebRTC por TCP (redes que bloqueiam UDP) |
 | UDP       | 50000-50200   | Mídia WebRTC (áudio e vídeo)             |
+
+> A porta 5432 (Postgres) **não** entra nessa lista: o container só escuta em
+> `127.0.0.1` e nunca precisa ser alcançado de fora da VM.
 
 > A VM também tem firewall próprio (iptables com REJECT nas imagens da Oracle). O
 > `bootstrap.sh` cuida dele. **Esquecer qualquer um dos dois = "Aguardando imagem"/sem áudio.**
@@ -97,9 +101,17 @@ cd /opt/sheeshcord
 cp .env.example .env
 sed -i "s|^LIVEKIT_API_KEY=.*|LIVEKIT_API_KEY=API$(openssl rand -hex 8)|" .env
 sed -i "s|^LIVEKIT_API_SECRET=.*|LIVEKIT_API_SECRET=$(openssl rand -hex 32)|" .env
-nano .env    # defina ACCESS_PASSWORD (a senha que o grupo vai digitar no app)
+sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -base64 32)|" .env
+sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 32)|" .env
+sed -i "s|^APP_HMAC_KEY=.*|APP_HMAC_KEY=$(openssl rand -base64 32)|" .env
+sed -i "s|^APP_DATA_KEY_V1=.*|APP_DATA_KEY_V1=$(openssl rand -base64 32)|" .env
 chmod 600 .env
 ```
+
+> Depois de gerar `APP_HMAC_KEY`/`APP_DATA_KEY_V1`, **faça backup delas imediatamente**
+> (ex.: num gerenciador de senhas) junto com o volume `postgres_data`. Perdê-las torna
+> e-mails e mensagens já gravados irrecuperáveis; trocar `APP_HMAC_KEY` depois de contas
+> já criadas quebra a busca de login por e-mail (veja os comentários em `.env.example`).
 
 Suba tudo:
 
@@ -110,9 +122,9 @@ docker compose logs -f caddy      # aguarde "certificate obtained successfully"
 curl https://live.microbates.com/health   # {"status":"ok"}
 ```
 
-> A imagem do token-server (`ghcr.io/heitormancini/sheeshcord-token-server`) é gerada pelo
-> workflow **Publicar token-server**. Rode-o uma vez (Actions → *Run workflow*) antes do primeiro
-> `docker compose up`, ou deixe o pacote público (GitHub → Packages → sheeshcord-token-server →
+> A imagem do server (`ghcr.io/heitormancini/sheeshcord-server`) é gerada pelo workflow
+> **Publicar server**. Rode-o uma vez (Actions → *Run workflow*) antes do primeiro
+> `docker compose up`, ou deixe o pacote público (GitHub → Packages → sheeshcord-server →
 > *Package settings* → *Change visibility → Public*) para a VM baixar sem login.
 
 ## 5. Deploy automático (casa, IP dinâmico)
@@ -120,14 +132,27 @@ curl https://live.microbates.com/health   # {"status":"ok"}
 O servidor roda em casa (HTTPS na porta **8443**, a Vivo bloqueia 80/443), então o GitHub não
 consegue acessá-lo. O fluxo é *pull*:
 
-1. `.github/workflows/deploy.yml` roda a cada push em `main` que mexa no token-server (ou
-   manualmente) e publica a imagem **x86_64** em `ghcr.io/heitormancini/sheeshcord-token-server`.
+1. `.github/workflows/deploy.yml` roda a cada push em `main` que mexa no server (ou
+   manualmente) e publica a imagem **x86_64** em `ghcr.io/heitormancini/sheeshcord-server`.
 2. Na máquina do servidor, o timer `sheeshcord-update` baixa a imagem a cada 5 minutos e recria
-   só o container do token-server se ela mudou.
+   só o container do server se ela mudou.
 3. O timer `sheeshcord-ddns` mantém os registros A (`live`, `paper`) na Hostinger apontando para
    o IP público atual (usa `HOSTINGER_API_TOKEN` do `.env`) e reinicia o LiveKit quando o IP
    muda: o `use_external_ip` só descobre o IP ao iniciar, e com IP velho quem está fora da
    rede não conecta (`wait_pc_connection timed out`).
+
+> **Imagem antiga (depreciada por uma release):** até a versão anterior, o serviço se
+> chamava `token-server` e a imagem era `ghcr.io/heitormancini/sheeshcord-token-server`.
+> Essa imagem **não recebe mais atualizações**. Numa VM que já rodava a versão antiga, rode
+> manualmente **uma vez**, depois de atualizar `docker-compose.yml`/`.env` com as novas
+> variáveis (`POSTGRES_PASSWORD`, `JWT_SECRET`, `APP_HMAC_KEY`, `APP_DATA_KEY_V1`):
+> ```bash
+> cd /opt/sheeshcord
+> docker compose pull && docker compose up -d
+> docker rm -f sheeshcord-token-server-1 2>/dev/null; docker image prune -f
+> ```
+> O timer `sheeshcord-update` (instalado novamente, veja abaixo) cuida das atualizações
+> seguintes sozinho.
 
 Instalação (uma vez, como usuário com acesso ao Docker; precisa de `jq`):
 
@@ -141,7 +166,7 @@ loginctl enable-linger "$USER"   # roda no boot sem login
 ```
 
 Para a máquina baixar a imagem sem login, deixe o pacote público (GitHub → Packages →
-sheeshcord-token-server → *Package settings* → *Change visibility → Public*); se preferir
+sheeshcord-server → *Package settings* → *Change visibility → Public*); se preferir
 privado, rode `docker login ghcr.io` com um PAT com `read:packages`.
 
 O `.env` com os segredos **nunca** sai da máquina. O Caddyfile e o compose de `/opt/sheeshcord`
@@ -149,26 +174,45 @@ são mantidos à mão (Caddy com DNS-01 da Hostinger), por isso não são sobres
 
 ## 6. Usar no app
 
-Servidor `https://live.microbates.com` (padrão do app a partir da 0.3.0) + a senha do grupo.
-Para trocar a senha: edite `ACCESS_PASSWORD` no `.env` e rode `docker compose up -d`.
+Servidor `https://live.microbates.com` (padrão do app a partir da 0.3.0). Não há mais senha
+de grupo: cada pessoa cria uma conta (usuário/e-mail/senha) e é convidada para rodas por nome
+de usuário ou por link de convite.
 
 ## Operação
 
 ```bash
 cd /opt/sheeshcord
 docker compose ps                    # status
-docker compose logs -f livekit       # logs (também: token-server, caddy)
+docker compose logs -f livekit       # logs (também: postgres, server, caddy)
 docker compose pull && docker compose up -d   # atualizar manualmente
 docker compose restart livekit
 ```
+
+### Backup
+
+Dois volumes nomeados guardam dados que não existem em nenhum outro lugar:
+
+- `postgres_data`: contas, rodas, convites e mensagens (criptografadas em repouso com
+  `APP_DATA_KEY_V1`/`APP_HMAC_KEY` — sem essas chaves, um backup do banco é inútil).
+- `avatars`: fotos de perfil enviadas pelos usuários (`AVATAR_DIR`, não criptografadas em
+  disco — veja `PRIVACY.md`).
+
+```bash
+docker compose exec postgres pg_dump -U sheeshcord sheeshcord | gzip > sheeshcord-$(date +%F).sql.gz
+docker run --rm -v sheeshcord_avatars:/data -v "$PWD":/backup alpine \
+  tar czf /backup/avatars-$(date +%F).tar.gz -C /data .
+```
+
+Guarde esses arquivos **junto com** `APP_HMAC_KEY`/`APP_DATA_KEY_V1` do `.env` (sem as
+chaves, o dump do Postgres não pode ser decifrado).
 
 ## Problemas comuns
 
 | Sintoma                                     | Verifique                                                                 |
 | ------------------------------------------- | ------------------------------------------------------------------------- |
 | Caddy não emite o certificado               | DNS aponta para o IP certo? TCP 80/443 abertas na Security List e no iptables? |
-| "senha do grupo incorreta"                  | `ACCESS_PASSWORD` no `.env` (sem espaços/aspas extras)                    |
-| "muitas tentativas…"                        | 10 senhas erradas em 15 min pelo mesmo IP; aguarde ou `docker compose restart token-server` |
+| `500`/erro ao cadastrar ou logar             | `docker compose logs server`; confira `POSTGRES_PASSWORD`, `JWT_SECRET` (≥32 bytes), `APP_HMAC_KEY`/`APP_DATA_KEY_V1` no `.env` |
+| "muitas tentativas…" ao cadastrar/logar      | 10 falhas em 15 min (login) ou 5 cadastros/hora pelo mesmo IP; aguarde ou `docker compose restart server` |
 | Entra na sala mas sem áudio/"Aguardando imagem" | UDP 50000-50200 (Security List **e** `sudo iptables -L INPUT -n`); TCP 7881 como fallback |
 | `wait_pc_connection timed out` só para quem está fora da rede de casa | O LiveKit anuncia um IP público velho (o IP mudou depois que ele subiu): `docker compose restart livekit`. Confira também o redirecionamento de UDP 50000-50200 e TCP 7881 no roteador |
 | `/health` recusado de fora                  | Use a porta 8443 (`https://live.microbates.com:8443/health`); a Vivo bloqueia a 443 |

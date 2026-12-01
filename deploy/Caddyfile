@@ -1,11 +1,16 @@
 # TLS automático (Let's Encrypt, HTTP-01): o DNS de {$DOMAIN} precisa apontar para esta VM
 # e as portas 80/443 precisam estar abertas.
 {$DOMAIN} {
-	# token-server (só escuta em 127.0.0.1)
-	handle /token {
+	# server: contas, rodas, convites, mensagens, presença, token e WS (só escuta em
+	# 127.0.0.1). /me/avatar precisa de um limite de corpo maior (upload de foto).
+	handle /me/avatar {
+		request_body {
+			max_size 3MB
+		}
 		reverse_proxy 127.0.0.1:7890
 	}
-	handle /health {
+
+	handle /health /auth/* /me /me/* /users/* /rodas* /calls/* /presence /invites* /invitations* /messages* /ws /token {
 		reverse_proxy 127.0.0.1:7890
 	}
 

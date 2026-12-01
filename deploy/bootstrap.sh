@@ -20,7 +20,7 @@ open_port() {
   fi
 }
 open_port tcp 80          # Let's Encrypt (HTTP-01) e redirecionamento
-open_port tcp 443         # HTTPS: token-server + sinalização LiveKit (wss)
+open_port tcp 443         # HTTPS: server (contas/rodas) + sinalização LiveKit (wss)
 open_port udp 443         # HTTP/3 (opcional)
 open_port tcp 7881        # LiveKit ICE/TCP (quando UDP é bloqueado)
 open_port udp 50000:50200 # LiveKit mídia (WebRTC)
