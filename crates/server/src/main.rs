@@ -62,6 +62,14 @@ async fn main() {
         }
     };
 
+    let presence = server::presence::PresenceCache::new(std::sync::Arc::new(
+        server::presence::LiveKitSource::new(
+            config.livekit_api_url.clone(),
+            config.livekit_api_key.clone(),
+            config.livekit_api_secret.clone(),
+        ),
+    ));
+
     let state = AppState {
         pool,
         keyring,
@@ -69,6 +77,7 @@ async fn main() {
         hub: Hub,
         limiter: Limiter::new(),
         avatar_store,
+        presence,
     };
 
     let shutdown = async {

@@ -137,6 +137,13 @@ fn is_unique_violation(err: &sqlx::Error, constraint: &str) -> bool {
     }
 }
 
+/// Lists a roda's live calls, ordered by position. Public counterpart of `load_calls`
+/// for callers outside this module (e.g. `server`'s presence routes) that need a single
+/// roda's calls without the rest of `Roda` (member count, caller role).
+pub async fn list_calls(pool: &PgPool, roda_id: Uuid) -> Result<Vec<Call>, RepoError> {
+    load_calls(pool, roda_id).await
+}
+
 /// Loads a roda's live calls, ordered by position.
 async fn load_calls(pool: &PgPool, roda_id: Uuid) -> Result<Vec<Call>, RepoError> {
     let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(

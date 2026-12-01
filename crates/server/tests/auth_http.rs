@@ -52,6 +52,7 @@ fn app(pool: PgPool) -> Router {
         hub: Hub,
         limiter: Limiter::new(),
         avatar_store: common::test_avatar_store(),
+        presence: server::presence::PresenceCache::default(),
     };
     build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))))
 }

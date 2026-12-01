@@ -29,7 +29,7 @@ struct ErrorBody {
     error: String,
 }
 
-fn error(status: StatusCode, message: impl Into<String>) -> Response {
+pub(crate) fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (
         status,
         Json(ErrorBody {
@@ -47,7 +47,7 @@ const DEFAULT_INVITE_TTL: Duration = Duration::days(7);
 const BODY_LIMIT_BYTES: usize = 4 * 1024;
 
 /// Parses a path segment as a UUID, or a 400 response.
-fn parse_uuid(raw: &str) -> Result<Uuid, Box<Response>> {
+pub(crate) fn parse_uuid(raw: &str) -> Result<Uuid, Box<Response>> {
     Uuid::parse_str(raw).map_err(|_| Box::new(error(StatusCode::BAD_REQUEST, "id inválido")))
 }
 
@@ -195,7 +195,7 @@ async fn roda_is_alive(pool: &sqlx::PgPool, roda: Uuid) -> Result<bool, sqlx::Er
 /// single `NotFound`/`Forbidden` because their SQL already filters on `deleted_at IS
 /// NULL` in the same query that checks membership). Owner-only checks (e.g. "member but
 /// not owner") are still left to the repo call that follows.
-async fn require_member(
+pub(crate) async fn require_member(
     pool: &sqlx::PgPool,
     roda_id: Uuid,
     user_id: Uuid,

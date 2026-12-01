@@ -58,6 +58,7 @@ fn app_with_avatar_dir(pool: PgPool, dir: PathBuf) -> Router {
         hub: Hub,
         limiter: Limiter::new(),
         avatar_store: server::avatar::AvatarStore::new(dir).expect("avatar dir should open"),
+        presence: server::presence::PresenceCache::default(),
     };
     build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))))
 }

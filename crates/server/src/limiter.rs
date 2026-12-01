@@ -22,6 +22,8 @@ pub enum Rule {
     /// An avatar upload (`PUT /me/avatar`), keyed by the caller's user id rather than IP
     /// (an authenticated endpoint, so the user id is the meaningful identity to limit).
     AvatarUpload,
+    /// A `GET /presence` aggregate request, keyed by the caller's user id.
+    Presence,
 }
 
 impl Rule {
@@ -31,6 +33,7 @@ impl Rule {
             Rule::RegisterAttempt => 5,
             Rule::UsernameLookup => 30,
             Rule::AvatarUpload => 10,
+            Rule::Presence => 60,
         }
     }
 
@@ -40,6 +43,7 @@ impl Rule {
             Rule::RegisterAttempt => Duration::from_secs(60 * 60),
             Rule::UsernameLookup => Duration::from_secs(60),
             Rule::AvatarUpload => Duration::from_secs(60 * 60),
+            Rule::Presence => Duration::from_secs(60),
         }
     }
 }
@@ -131,6 +135,15 @@ mod tests {
             assert!(limiter.check("user-1", Rule::AvatarUpload));
         }
         assert!(!limiter.check("user-1", Rule::AvatarUpload));
+    }
+
+    #[test]
+    fn presence_limit_is_sixty_per_minute() {
+        let limiter = Limiter::new();
+        for _ in 0..60 {
+            assert!(limiter.check("user-1", Rule::Presence));
+        }
+        assert!(!limiter.check("user-1", Rule::Presence));
     }
 
     #[test]

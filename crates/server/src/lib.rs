@@ -7,6 +7,7 @@ pub mod config;
 pub mod jwt;
 pub mod limiter;
 pub mod livekit;
+pub mod presence;
 pub mod profile_routes;
 pub mod roda_routes;
 pub mod token_route;
@@ -37,6 +38,7 @@ pub struct AppState {
     pub hub: Hub,
     pub limiter: Limiter,
     pub avatar_store: avatar::AvatarStore,
+    pub presence: presence::PresenceCache,
 }
 
 /// Builds the router. The CORS policy mirrors the old `token-server` (any origin, since
@@ -54,6 +56,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(token_route::router())
         .merge(roda_routes::router())
         .merge(profile_routes::router())
+        .merge(presence::router())
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(Arc::new(state))

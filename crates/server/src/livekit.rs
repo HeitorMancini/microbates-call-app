@@ -27,6 +27,16 @@ pub struct VideoGrant {
     pub can_publish: bool,
     pub can_subscribe: bool,
     pub can_publish_data: bool,
+    /// Grants `RoomService` admin calls (e.g. `ListParticipants`). Only ever set by
+    /// [`build_admin_claims`]; omitted from the JWT entirely for every regular
+    /// join/viewer grant so old LiveKit servers that reject unknown fields are
+    /// unaffected.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub room_admin: bool,
+    /// Grants listing rooms (required alongside `room_admin` for `ListParticipants`).
+    /// Same admin-only caveat as `room_admin`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub room_list: bool,
 }
 
 /// Claims of a LiveKit access token.
@@ -92,6 +102,8 @@ pub fn build_claims_for(
             can_publish: !viewer,
             can_subscribe: true,
             can_publish_data: !viewer,
+            room_admin: false,
+            room_list: false,
         },
     }
 }
@@ -131,8 +143,48 @@ pub fn build_account_claims(
             can_publish: !viewer,
             can_subscribe: true,
             can_publish_data: !viewer,
+            room_admin: false,
+            room_list: false,
         },
     }
+}
+
+/// TTL for an admin token used to peek `RoomService::ListParticipants`: just long
+/// enough for one request, never handed to any client (unlike every other `Claims` this
+/// module builds, which end up inside a token a client receives).
+pub const ADMIN_TOKEN_TTL: Duration = Duration::from_secs(60);
+
+/// Builds the admin claims for a single `RoomService::ListParticipants` call, scoped to
+/// exactly one room via `roomAdmin`+`roomList` (not a blanket admin grant).
+fn build_admin_claims(api_key: &str, room: &str, ttl: Duration, now: u64) -> Claims {
+    Claims {
+        iss: api_key.to_owned(),
+        sub: api_key.to_owned(),
+        name: String::new(),
+        nbf: now,
+        exp: now + ttl.as_secs(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        video: VideoGrant {
+            room_join: false,
+            room: room.trim().to_owned(),
+            can_publish: false,
+            can_subscribe: false,
+            can_publish_data: false,
+            room_admin: true,
+            room_list: true,
+        },
+    }
+}
+
+/// Signs a 60-second admin token scoped to `room`, for `presence`'s `LiveKitSource` to
+/// call `RoomService::ListParticipants` with. Never returned to any client.
+pub fn sign_admin(
+    api_key: &str,
+    api_secret: &str,
+    room: &str,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    let claims = build_admin_claims(api_key, room, ADMIN_TOKEN_TTL, unix_now());
+    encode(&claims, api_secret)
 }
 
 pub fn encode(claims: &Claims, api_secret: &str) -> Result<String, jsonwebtoken::errors::Error> {
@@ -228,6 +280,38 @@ mod tests {
                 && !viewer.video.can_publish
                 && !viewer.video.can_publish_data
         );
+    }
+
+    #[test]
+    fn admin_claims_grant_room_admin_and_room_list_scoped_to_one_room_with_short_ttl() {
+        let c = build_admin_claims("key", "call-abc", ADMIN_TOKEN_TTL, 1_000);
+        assert!(c.video.room_admin && c.video.room_list);
+        assert_eq!(c.video.room, "call-abc");
+        assert!(!c.video.room_join && !c.video.can_publish && !c.video.can_subscribe);
+        assert_eq!(c.exp - c.nbf, 60);
+    }
+
+    #[test]
+    fn admin_grant_fields_are_omitted_from_regular_tokens() {
+        let claims = build_claims("key", "sala", "ana", Duration::from_secs(60), 0);
+        let json = serde_json::to_string(&claims).unwrap();
+        assert!(!json.contains("roomAdmin"));
+        assert!(!json.contains("roomList"));
+    }
+
+    #[test]
+    fn sign_admin_produces_a_verifiable_token() {
+        let token = sign_admin("key", "secret", "call-xyz").unwrap();
+        let mut validation = Validation::new(Algorithm::HS256);
+        validation.set_issuer(&["key"]);
+        let decoded = jsonwebtoken::decode::<Claims>(
+            &token,
+            &DecodingKey::from_secret(b"secret"),
+            &validation,
+        )
+        .unwrap();
+        assert!(decoded.claims.video.room_admin && decoded.claims.video.room_list);
+        assert_eq!(decoded.claims.video.room, "call-xyz");
     }
 
     #[test]
