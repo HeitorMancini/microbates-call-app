@@ -98,6 +98,44 @@ test('tela de entrada por conta é acessível e valida o formulário', async ({ 
   await expectNoA11yViolations(page);
 });
 
+for (const viewport of [{ width: 320, height: 520 }, { width: 400, height: 700 }]) {
+  test(`modal interno: cabeçalho e trilho respeitam os cantos em ${viewport.width}`, async ({ page }, info) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await signIn(page);
+    const abrir = page.getByRole('button', { name: 'Configurações', exact: true });
+    await abrir.click();
+    const dialog = page.getByRole('dialog');
+    const conteudo = dialog.locator('.dialogo-conteudo');
+    await expect(conteudo).toBeVisible();
+    const topoAntes = await dialog.locator('.topo').boundingBox();
+    await conteudo.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    expect(await conteudo.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+    const topoDepois = await dialog.locator('.topo').boundingBox();
+    expect(topoDepois!.y).toBeCloseTo(topoAntes!.y, 0);
+    const modal = (await dialog.boundingBox())!;
+    const scrollport = (await conteudo.boundingBox())!;
+    expect(scrollport.y - modal.y).toBeGreaterThanOrEqual(16);
+    expect(modal.y + modal.height - scrollport.y - scrollport.height).toBeGreaterThanOrEqual(16);
+    await page.mouse.click(modal.x + 8, modal.y + 8);
+    await expect(dialog).toBeVisible();
+    const pronto = dialog.getByRole('button', { name: 'Pronto', exact: true });
+    for (let i = 0; i < 80 && !await pronto.evaluate((el) => el === document.activeElement); i++) {
+      await page.keyboard.press('Tab');
+    }
+    await expect(pronto).toBeFocused();
+    await expect(pronto).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('modal-interno.png') });
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toBeVisible();
+    await expect(abrir).toBeFocused();
+    await abrir.click();
+    await page.mouse.click(1, 1);
+    await expect(dialog).not.toBeVisible();
+  });
+}
+
 test('login e cadastro cabem na janela sem rolagem, inclusive com erros', async ({ page }, info) => {
   await page.setViewportSize({ width: 400, height: 700 });
   await page.goto('/?mock=1');
@@ -744,7 +782,7 @@ test.describe('refinos:', () => {
     await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     await page.getByRole('button', { name: 'Azul', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Azul', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    for (const selector of ['.principal', 'dialog[open]']) {
+    for (const selector of ['.principal', 'dialog[open] .dialogo-conteudo']) {
       const estilos = await page.locator(selector).evaluate((el) => ({
         largura: getComputedStyle(el, '::-webkit-scrollbar').width,
         trilho: getComputedStyle(el, '::-webkit-scrollbar-track').backgroundImage,
@@ -756,7 +794,7 @@ test.describe('refinos:', () => {
       expect(estilos.indicador).toBe('rgb(236, 236, 240)');
       expect(estilos.padrao).toBe('auto');
     }
-    const scroll = await page.getByRole('dialog').evaluate((el) => {
+    const scroll = await page.locator('dialog[open] .dialogo-conteudo').evaluate((el) => {
       el.scrollTop = el.scrollHeight;
       return el.scrollTop;
     });

@@ -179,11 +179,12 @@
     background: var(--color-casco);
     color: var(--color-giz);
     max-height: calc(100dvh - 2rem);
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow: hidden;
   }
 
   .painel-dialogo[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
     animation: dialogo-entra 220ms var(--ease-saida);
   }
 
