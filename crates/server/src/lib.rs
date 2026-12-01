@@ -6,6 +6,7 @@ pub mod config;
 pub mod jwt;
 pub mod limiter;
 pub mod livekit;
+pub mod roda_routes;
 pub mod token_route;
 
 use std::net::SocketAddr;
@@ -48,6 +49,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(health))
         .merge(auth_routes::router())
         .merge(token_route::router())
+        .merge(roda_routes::router())
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(Arc::new(state))

@@ -60,6 +60,16 @@ pub struct Invitation {
     pub status: String,
 }
 
+/// A roda member, as shown in its member list (API layer only; never carries email).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub user_id: Uuid,
+    pub username: String,
+    pub display_name: String,
+    pub role: String,
+    pub avatar_key: Option<String>,
+}
+
 /// Errors specific to invite links and username invitations. Kept distinct from
 /// `RepoError` because each variant maps to a different HTTP status at the API layer
 /// (404/409/410) rather than a generic failure.
@@ -394,6 +404,35 @@ pub async fn get_member_role(
     .fetch_optional(pool)
     .await?;
     Ok(role)
+}
+
+/// Lists a (live) roda's members -- username, display name, role and avatar key -- for
+/// the member list endpoint. Excludes soft-deleted users. Never reads `email*` columns.
+pub async fn list_members(pool: &PgPool, roda: Uuid) -> Result<Vec<Member>, RepoError> {
+    let rows: Vec<(Uuid, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT u.id, u.username, p.display_name, rm.role, p.avatar_url \
+         FROM roda_members rm \
+         JOIN users u ON u.id = rm.user_id \
+         JOIN user_profiles p ON p.user_id = u.id \
+         WHERE rm.roda_id = $1 AND u.deleted_at IS NULL \
+         ORDER BY rm.joined_at",
+    )
+    .bind(roda)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(user_id, username, display_name, role, avatar_key)| Member {
+                user_id,
+                username,
+                display_name,
+                role,
+                avatar_key,
+            },
+        )
+        .collect())
 }
 
 /// Adds `user` as a plain member of `roda` (and its text channel), idempotently.

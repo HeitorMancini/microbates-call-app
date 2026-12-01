@@ -4,6 +4,9 @@ use thiserror::Error;
 
 pub const DEFAULT_BIND: &str = "127.0.0.1:7890";
 
+/// Default base URL invite links are built from, when `PUBLIC_APP_URL` is unset.
+pub const DEFAULT_PUBLIC_APP_URL: &str = "https://chat.microbates.com";
+
 /// Minimum length (in bytes) required for `JWT_SECRET`, matching the HS256 key-size
 /// guidance in RFC 7518 §3.2 (at least 256 bits).
 pub const MIN_JWT_SECRET_LEN: usize = 32;
@@ -34,6 +37,10 @@ pub struct Config {
     /// on explicitly once the server is known to sit behind exactly one trusted reverse
     /// proxy (Caddy) that overwrites rather than appends to the header.
     pub trust_forwarded_for: bool,
+    /// Base URL invite links are built from (`<public_app_url>/#/convite/<code>`).
+    /// Defaults to [`DEFAULT_PUBLIC_APP_URL`]; any trailing slash is stripped so the
+    /// link is never built with a doubled `//`.
+    pub public_app_url: String,
 }
 
 impl std::fmt::Debug for Config {
@@ -47,6 +54,7 @@ impl std::fmt::Debug for Config {
             .field("livekit_api_url", &self.livekit_api_url)
             .field("bind", &self.bind)
             .field("trust_forwarded_for", &self.trust_forwarded_for)
+            .field("public_app_url", &self.public_app_url)
             .finish()
     }
 }
@@ -113,6 +121,11 @@ impl Config {
             .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
             .unwrap_or(false);
 
+        let public_app_url = get("PUBLIC_APP_URL")
+            .unwrap_or_else(|| DEFAULT_PUBLIC_APP_URL.to_owned())
+            .trim_end_matches('/')
+            .to_owned();
+
         Ok(Self {
             database_url,
             jwt_secret,
@@ -122,6 +135,7 @@ impl Config {
             livekit_api_url,
             bind,
             trust_forwarded_for,
+            public_app_url,
         })
     }
 }
@@ -152,6 +166,15 @@ mod tests {
         assert_eq!(cfg.bind, DEFAULT_BIND.parse().unwrap());
         assert_eq!(cfg.livekit_api_url, "https://lk.example.com");
         assert!(!cfg.trust_forwarded_for);
+        assert_eq!(cfg.public_app_url, DEFAULT_PUBLIC_APP_URL);
+    }
+
+    #[test]
+    fn public_app_url_strips_trailing_slash() {
+        let mut vars = base_vars();
+        vars.insert("PUBLIC_APP_URL", "https://example.com/");
+        let cfg = Config::from_lookup(lookup(vars)).unwrap();
+        assert_eq!(cfg.public_app_url, "https://example.com");
     }
 
     #[test]

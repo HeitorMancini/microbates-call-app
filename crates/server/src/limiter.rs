@@ -17,6 +17,8 @@ pub enum Rule {
     LoginOrRegisterFailure,
     /// Any registration attempt (successful or not), capping signup volume per IP.
     RegisterAttempt,
+    /// A username lookup (invite-by-username), capping enumeration of valid usernames.
+    UsernameLookup,
 }
 
 impl Rule {
@@ -24,6 +26,7 @@ impl Rule {
         match self {
             Rule::LoginOrRegisterFailure => 10,
             Rule::RegisterAttempt => 5,
+            Rule::UsernameLookup => 30,
         }
     }
 
@@ -31,6 +34,7 @@ impl Rule {
         match self {
             Rule::LoginOrRegisterFailure => Duration::from_secs(15 * 60),
             Rule::RegisterAttempt => Duration::from_secs(60 * 60),
+            Rule::UsernameLookup => Duration::from_secs(60),
         }
     }
 }
@@ -95,6 +99,15 @@ mod tests {
         }
         assert!(limiter.check("5.6.7.8", Rule::LoginOrRegisterFailure));
         assert!(limiter.check("1.2.3.4", Rule::RegisterAttempt));
+    }
+
+    #[test]
+    fn username_lookup_limit_is_thirty_per_minute() {
+        let limiter = Limiter::new();
+        for _ in 0..30 {
+            assert!(limiter.check("7.7.7.7", Rule::UsernameLookup));
+        }
+        assert!(!limiter.check("7.7.7.7", Rule::UsernameLookup));
     }
 
     #[test]
