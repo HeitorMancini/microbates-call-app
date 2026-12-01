@@ -24,15 +24,14 @@ struct Client {
 async fn join(
     tokens: &HttpTokenProvider,
     token_url: &str,
-    name: &str,
+    access_token: &str,
     hardware_encoder: bool,
 ) -> Client {
     let creds = tokens
         .fetch_token(&JoinParams {
             server_url: token_url.to_owned(),
             room: "media-it".to_owned(),
-            name: name.to_owned(),
-            password: String::new(),
+            access_token: access_token.to_owned(),
         })
         .await
         .expect("token");
@@ -81,7 +80,7 @@ async fn two_clients_exchange_tone_and_test_pattern() {
         .expect("start livekit-server");
     let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
         .await
-        .expect("start token-server");
+        .expect("start test token server");
     let tokens = HttpTokenProvider::default();
 
     let mut alice = join(&tokens, &token_server.url(), "alice", false).await;
@@ -197,7 +196,7 @@ async fn screen_share_uses_gpu_encoder_when_available() {
         .expect("start livekit-server");
     let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
         .await
-        .expect("start token-server");
+        .expect("start test token server");
     let tokens = HttpTokenProvider::default();
     let alice = join(&tokens, &token_server.url(), "alice", true).await;
     let bob = join(&tokens, &token_server.url(), "bob", true).await;
@@ -250,7 +249,7 @@ async fn screen_share_sustains_1080p60_on_gpu() {
         .expect("start livekit-server");
     let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
         .await
-        .expect("start token-server");
+        .expect("start test token server");
     let tokens = HttpTokenProvider::default();
     let alice = join(&tokens, &token_server.url(), "alice", true).await;
     let bob = join(&tokens, &token_server.url(), "bob", true).await;
@@ -307,7 +306,7 @@ async fn hardware_failure_falls_back_to_software() {
         .expect("start livekit-server");
     let token_server = TokenServer::start(&server.ws_url(), API_SECRET)
         .await
-        .expect("start token-server");
+        .expect("start test token server");
     let tokens = HttpTokenProvider::default();
     let alice = join(&tokens, &token_server.url(), "alice", true).await;
     let bob = join(&tokens, &token_server.url(), "bob", true).await;

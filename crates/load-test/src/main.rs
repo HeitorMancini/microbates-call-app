@@ -72,6 +72,24 @@ struct Args {
     /// Comando executado ao final para remover a degradação.
     #[arg(long)]
     restore_cmd: Option<String>,
+
+    /// Tokens de acesso de conta (um por cliente simulado, repetidos em ciclo se houver
+    /// menos tokens que --participants), separados por vírgula. Quando presente, troca
+    /// cada token por credenciais LiveKit via POST {token-server-url}/token em vez de
+    /// mintar JWTs localmente com --api-key/--api-secret. Nesse modo --room deve ser o
+    /// UUID da chamada (não um nome livre). Nunca logado. Veja README.md para como gerar
+    /// contas descartáveis para isso.
+    #[arg(
+        long,
+        env = "LOADTEST_ACCESS_TOKEN",
+        value_delimiter = ',',
+        hide_env_values = true
+    )]
+    access_token: Vec<String>,
+    /// URL base do servidor de contas (ex.: http://127.0.0.1:8080), obrigatória junto com
+    /// --access-token.
+    #[arg(long, env = "TOKEN_SERVER_URL")]
+    token_server_url: Option<String>,
 }
 
 #[tokio::main]
@@ -98,6 +116,8 @@ async fn main() -> ExitCode {
         codec: args.codec,
         warmup: Duration::from_secs(args.warmup_secs),
         duration: Duration::from_secs(args.duration_secs),
+        access_tokens: args.access_token,
+        token_server_url: args.token_server_url,
         ..RunConfig::default()
     };
     let thresholds = Thresholds {

@@ -73,18 +73,122 @@ export interface ViewerCredentials {
 
 export interface JoinParams {
   serverUrl: string;
+  /** `call.id` (uuid), nunca um nome livre — ver CONTRACT.md `/token`. */
   room: string;
-  name: string;
-  /** Senha do grupo exigida pelo servidor (vazia se o servidor não pede). */
-  password?: string;
+  /** Access token da conta logada; nunca nome/senha (ver `JoinParams` do Rust). */
+  accessToken: string;
 }
 
-/** Servidor e sala fixos: a tela de entrada pede só nome e senha. */
+/** Endereço padrão do servidor de contas (`crates/server`). */
 export const DEFAULT_SERVER_URL = 'wss://live.microbates.com:8443';
-export const DEFAULT_ROOM = 'Call 1';
 
-/** Salas disponíveis para troca sem sair da call. */
-export const SALAS: readonly string[] = ['Call 1', 'Call 2', 'Call 3'];
+// --- Contas e rodas (CONTRACT.md: `/auth/*`, `/me`, `/rodas*`, `/invites*`, `/invitations*`) ---
+
+/** `GET /me`/`PATCH /me` etc. — perfil da conta logada. */
+export interface AccountUser {
+  id: string;
+  username: string;
+  displayName: string;
+  accentColor: string | null;
+  hasAvatar: boolean;
+}
+
+/** `CallDto`: uma chamada de voz de uma roda (sala LiveKit `call-<id>`). */
+export interface Call {
+  id: string;
+  rodaId: string;
+  name: string;
+  position: number;
+}
+
+/** `RodaDto`. */
+export interface Roda {
+  id: string;
+  name: string;
+  ownerId: string;
+  channelId: string;
+  memberCount: number;
+  role: string;
+  calls: Call[];
+  unread: number;
+}
+
+/** `MemberDto`. */
+export interface Member {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: string;
+  avatarKey: string | null;
+}
+
+/** `InvitationDto`: convite direto por nome de usuário. */
+export interface Invitation {
+  id: string;
+  rodaId: string;
+  rodaName: string;
+  inviteeId: string;
+  invitedBy: string;
+  invitedByName: string;
+  status: string;
+}
+
+/** Resposta de `POST /rodas/{id}/invites` (link de convite). */
+export interface InviteLink {
+  code: string;
+  link: string;
+  expiresAt: string;
+}
+
+/** Resposta de `GET /invites/{code}` (prévia antes de entrar). */
+export interface InvitePreview {
+  rodaName: string;
+  memberCount: number;
+}
+
+/** `ParticipantDto` de presença: quem está numa chamada agora (sem estado de fala). */
+export interface PresenceParticipant {
+  userId: string;
+  displayName: string;
+  avatarKey: string | null;
+}
+
+/** `CallPresenceDto`. */
+export interface CallPresence {
+  callId: string;
+  participants: PresenceParticipant[];
+}
+
+/** `MessageDto` do chat de uma roda; `status` só existe localmente (envio em andamento/falho). */
+export interface ChatMessage {
+  id: string;
+  rodaId: string;
+  senderId: string | null;
+  senderName: string | null;
+  content: string | null;
+  createdAt: string;
+  editedAt: string | null;
+  status?: 'pending' | 'failed';
+}
+
+/** Por que uma roda deixou de estar disponível para esta conta (vira o aviso na home). */
+export type MotivoRodaPerdida = 'excluida' | 'saiu' | 'removido';
+
+/** Eventos de `GET /ws?token=...` (ver CONTRACT.md e `crates/server/src/hub.rs`). O
+ * servidor serializa `Event` com `#[serde(tag = "type", rename_all = "camelCase",
+ * rename_all_fields = "camelCase")]`: a tag no fio é o nome da variante em camelCase
+ * (`"message"`, `"invitationReceived"`, `"resync"`, ...), não o PascalCase do Rust. */
+export type RodaEvent =
+  | { type: 'message'; rodaId: string; id: string; senderId: string; senderName: string; content: string; createdAt: string }
+  | { type: 'edited'; rodaId: string; id: string; content: string; editedAt: string }
+  | { type: 'deleted'; rodaId: string; id: string }
+  | { type: 'invitationReceived'; id: string; rodaId: string; rodaName: string; invitedBy: string; invitedByName: string }
+  | { type: 'memberJoined'; rodaId: string; userId: string; username: string }
+  | { type: 'memberLeft'; rodaId: string; userId: string }
+  | { type: 'rodaDeleted'; rodaId: string }
+  | { type: 'callAdded'; rodaId: string; call: Call }
+  | { type: 'callRemoved'; rodaId: string; callId: string }
+  | { type: 'resync' };
 
 export const EVENTS = {
   state: 'room://state',
@@ -104,6 +208,8 @@ export interface Backend {
   readonly kind: 'tauri' | 'mock' | 'web';
   joinRoom(params: JoinParams): Promise<void>;
   leaveRoom(): Promise<void>;
+  /** Entrega o access token renovado ao backend nativo (reconexão/visualizador); no-op no web/mock. */
+  updateAccessToken(accessToken: string): Promise<void>;
   setMuted(muted: boolean): Promise<void>;
   setDeafened(deafened: boolean): Promise<void>;
   listAudioDevices(): Promise<AudioDevices>;

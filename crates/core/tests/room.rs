@@ -53,8 +53,7 @@ fn params() -> JoinParams {
     JoinParams {
         server_url: "http://26.1.2.3:7881".into(),
         room: "geral".into(),
-        name: "heitor".into(),
-        password: String::new(),
+        access_token: "heitor".into(),
     }
 }
 
@@ -129,8 +128,26 @@ async fn join_connects_and_emits_states() {
     assert!(h.audio.state().started);
     assert_eq!(
         h.transport.last_token().unwrap(),
-        "mock-token-1-geral-heitor"
+        "mock-token-1-geral::heitor"
     );
+}
+
+/// The local participant's display name must come from the session the `Transport`
+/// hands back (which, for the real `LiveKitTransport`, reads the LiveKit token's `name`
+/// claim set by the server), never from a client-supplied field -- `JoinParams` no
+/// longer even has one.
+#[tokio::test]
+async fn local_participant_name_comes_from_session_not_join_params() {
+    let h = harness();
+    let mut distinct_params = params();
+    distinct_params.access_token = "server-assigned-name".into();
+
+    h.room.join(distinct_params).await.unwrap();
+
+    let snapshot = h.room.snapshot();
+    let local = &snapshot.participants[0];
+    assert!(local.is_local);
+    assert_eq!(local.name, "server-assigned-name");
 }
 
 #[tokio::test]
@@ -306,6 +323,18 @@ async fn reconnects_after_connection_drop() {
         Some(true),
         "mute survives reconnect"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_uses_latest_access_token() {
+    let mut h = harness();
+    h.room.join(params()).await.unwrap();
+    h.room.update_access_token("fresh".into()).await.unwrap();
+
+    h.transport.drop_connection("network down").await;
+    h.wait_state(RoomStatus::Reconnecting).await;
+    h.wait_state(RoomStatus::Connected).await;
+    assert_eq!(h.tokens.last_access_token().as_deref(), Some("fresh"));
 }
 
 #[tokio::test(start_paused = true)]

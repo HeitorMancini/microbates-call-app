@@ -5,7 +5,7 @@ bind_addresses:
   - 0.0.0.0
 
 rtc:
-  # 7881 é o padrão do token-server em dev, então o ICE/TCP usa 7882.
+  # 7881 é o padrão do server em dev, então o ICE/TCP usa 7882.
   tcp_port: 7882
   port_range_start: 50000
   port_range_end: 50100

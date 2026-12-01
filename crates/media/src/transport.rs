@@ -32,7 +32,7 @@ use crate::hwenc::{self, HwConfig, HwProbe, HwScreenEncoder};
 use crate::speech::SpeechDetector;
 
 /// Identity prefix of the WebView's subscribe-only video client (must match the
-/// token-server's `VIEWER_IDENTITY_PREFIX`); never shown in the roster.
+/// server's `VIEWER_IDENTITY_PREFIX`); never shown in the roster.
 pub const VIEWER_IDENTITY_PREFIX: &str = "viewer~";
 
 /// Encoder settings for the screen-share track.
@@ -438,6 +438,14 @@ impl Transport for LiveKitTransport {
         let (room, room_events) = Room::connect(url, token, options).await?;
         let local = room.local_participant();
         let local_identity = local.identity().to_string();
+        // The display name comes from the token's `name` claim (set server-side from
+        // the signed-in user's profile), same fallback as `describe()` for remotes.
+        let local_name_raw = local.name();
+        let local_name = if local_name_raw.is_empty() {
+            local_identity.clone()
+        } else {
+            local_name_raw
+        };
 
         let source = NativeAudioSource::new(
             AudioSourceOptions {
@@ -535,6 +543,7 @@ impl Transport for LiveKitTransport {
         });
         Ok(Session {
             local_identity,
+            local_name,
             participants,
             events: rx,
         })

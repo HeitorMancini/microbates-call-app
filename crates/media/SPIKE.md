@@ -36,7 +36,7 @@ compartilhado:
   720p30 (2,5 Mbps); `simulcast: false`, codec **VP8** por padrão (`TransportOptions` permite H264).
 - **Fakes** (feature `fake`): `FakeAudio` (seno 440 Hz, "alto-falante" que drena o mixer em
   tempo real) e `FakeScreen` (barras de cor rolando, 640x360). O app usa-os com
-  `SHEESHCORD_FAKE_MEDIA=1` (transporte e token-server continuam reais).
+  `SHEESHCORD_FAKE_MEDIA=1` (transporte e servidor continuam reais).
 
 ## Decisão: vídeo para o WebView via `room://screen-frame` (JPEG base64)
 

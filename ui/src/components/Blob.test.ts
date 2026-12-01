@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Participant } from '../lib/types';
+import { criarAuth } from '../test/fabrica';
 import Blob from './Blob.svelte';
 
 vi.mock('../lib/brilho', () => ({
@@ -29,6 +30,20 @@ function spokenText(el: Element): string {
 const nivel = () => 0.6;
 
 describe('Blob: ajuste de volume', () => {
+  it('blob_in_call_uses_member_avatar_key', async () => {
+    const auth = criarAuth();
+    render(Blob, {
+      participant: p({ id: 'u-9', name: 'Bia' }),
+      pequeno: false,
+      assistindo: false,
+      nivel,
+      auth,
+      avatarKey: 'k1',
+    });
+    expect(await screen.findByTestId('avatar-foto')).toHaveAttribute('src', 'blob:u-9-k1');
+    expect(document.querySelector('svg.imagem')).toBeNull();
+  });
+
   it('botão direito chama oncontexto', async () => {
     const oncontexto = vi.fn();
     render(Blob, { participant: p({ name: 'Ana' }), pequeno: false, assistindo: false, nivel, oncontexto });

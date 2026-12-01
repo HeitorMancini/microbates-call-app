@@ -1,19 +1,43 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import AuthScreen from './components/AuthScreen.svelte';
+  import ConviteRecebido from './components/ConviteRecebido.svelte';
   import ControlesJanela from './components/ControlesJanela.svelte';
   import FundoAscii from './components/FundoAscii.svelte';
-  import JoinScreen from './components/JoinScreen.svelte';
+  import HomeScreen from './components/HomeScreen.svelte';
+  import LogoMicro from './components/LogoMicro.svelte';
   import RoomScreen from './components/RoomScreen.svelte';
-  import { animarPara, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_SALA } from './lib/janela';
+  import type { AuthStore } from './lib/auth.svelte';
+  import type { ChatStore } from './lib/chat.svelte';
+  import { conviteDoHash } from './lib/convite';
+  import { animarPara, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_HOME, TAMANHO_SALA } from './lib/janela';
+  import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
   import type { RoomStore } from './lib/room.svelte';
+  import type { Call, Roda } from './lib/types';
 
-  let { store }: { store: RoomStore } = $props();
+  let {
+    auth,
+    rodas,
+    presence,
+    store,
+    chat,
+  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore; chat: ChatStore } = $props();
 
-  type Fase = 'entrada' | 'abrindo' | 'sala' | 'fechando';
+  type FaseSala = 'entrada' | 'abrindo' | 'sala' | 'fechando';
   const DISSOLVER_MS = 380;
 
-  let fase = $state<Fase>('entrada');
+  let faseSala = $state<FaseSala>('entrada');
   let rodada = 0;
+
+  /** Com uma call ativa, o usuário pode estar vendo a home (a call segue rodando). */
+  let naHome = $state(false);
+
+  /** Aviso informativo mostrado na home (roda excluída, saída da roda…). */
+  let aviso = $state<string | null>(null);
+
+  /** Código de convite pendente (`#/convite/<code>`), lido uma vez no início e mantido
+   * em memória até ser resolvido — sobrevive à troca entre login e cadastro. */
+  let conviteCodigo = $state<string | null>(null);
 
   const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -22,51 +46,167 @@
     return () => store.stop();
   });
 
-  // Coreografia: entrar dissolve o card e expande a janela até a chamada;
-  // sair escurece a chamada e encolhe a janela de volta ao card.
+  // Lê o convite da URL uma única vez (ao montar) e restaura a sessão salva.
   $effect(() => {
-    const dentro = store.presente;
-    untrack(() => coreografar(dentro));
+    untrack(() => {
+      const code = typeof location !== 'undefined' ? conviteDoHash(location.hash) : null;
+      if (code) {
+        conviteCodigo = code;
+        if (typeof history !== 'undefined') history.replaceState(null, '', location.pathname + location.search);
+      }
+      void auth.restore();
+    });
+  });
+
+  // Assim que a conta loga: carrega as rodas e conecta o WS de eventos; ao deslogar
+  // (ou nunca ter logado), desfaz a conexão.
+  $effect(() => {
+    if (auth.status !== 'signedIn') return;
+    untrack(() => void rodas.load());
+    const disconnect = rodas.connect(auth.serverUrl, (force) => auth.accessToken(force), () => void auth.signOut());
+    return () => disconnect();
+  });
+
+  function conviteResolvido() {
+    conviteCodigo = null;
+  }
+
+  // Coreografia: entrar dissolve a home e expande a janela até a chamada;
+  // sair (ou ir para a home com a call ativa) escurece a chamada e volta ao tamanho da home.
+  $effect(() => {
+    if (!store.presente) naHome = false;
+  });
+
+  // Sessão revogada com uma call aberta: não deixa call fantasma.
+  $effect(() => {
+    if (auth.status === 'signedOut' && store.presente) untrack(() => void store.leave());
+  });
+
+  // Roda excluída/abandonada com a call dela ativa: sai da call e volta à home com aviso.
+  $effect(() => {
+    const id = store.roda?.id;
+    if (!store.presente || !id || !rodas.gone[id]) return;
+    const nota = rodas.noticeFor(id);
+    untrack(() => {
+      aviso = nota;
+      naHome = false;
+      void store.leave();
+    });
+  });
+
+  // Call removida pelo dono enquanto estou nela: cai para a primeira que sobrar.
+  $effect(() => {
+    const atual = store.call;
+    const viva = store.roda ? rodas.rodas.find((r) => r.id === store.roda?.id) : undefined;
+    if (!store.inRoom || !atual || !viva || viva.calls.some((c) => c.id === atual.id)) return;
+    untrack(() => void store.applyCallRemoved(atual.id, viva.calls));
+  });
+
+  const dentro = $derived(store.presente && !naHome);
+
+  $effect(() => {
+    const d = dentro;
+    untrack(() => coreografar(d));
+  });
+
+  const tamanhoFora = () =>
+    auth.status === 'signedIn'
+      ? animarPara(TAMANHO_HOME, { minimo: MINIMO_SALA, redimensionavel: true })
+      : animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
+
+  // Entrar/sair da conta fora da call troca a janela entre o card de entrada e a home.
+  $effect(() => {
+    const status = auth.status;
+    untrack(() => {
+      if (faseSala === 'entrada' && status !== 'checking') void tamanhoFora();
+    });
   });
 
   function coreografar(dentro: boolean) {
     const atual = ++rodada;
     void (async () => {
-      if (dentro && (fase === 'entrada' || fase === 'fechando')) {
-        fase = 'abrindo';
+      if (dentro && (faseSala === 'entrada' || faseSala === 'fechando')) {
+        faseSala = 'abrindo';
         await esperar(DISSOLVER_MS);
         if (rodada !== atual) return;
         await animarPara(TAMANHO_SALA, { minimo: MINIMO_SALA, redimensionavel: true });
-        if (rodada === atual) fase = 'sala';
-      } else if (!dentro && (fase === 'sala' || fase === 'abrindo')) {
-        fase = 'fechando';
+        if (rodada === atual) faseSala = 'sala';
+      } else if (!dentro && (faseSala === 'sala' || faseSala === 'abrindo')) {
+        faseSala = 'fechando';
         await esperar(DISSOLVER_MS);
         if (rodada !== atual) return;
-        await animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
-        if (rodada === atual) fase = 'entrada';
+        await tamanhoFora();
+        if (rodada === atual) faseSala = 'entrada';
       }
     })();
   }
 
-  const naSala = $derived(fase === 'sala' || fase === 'fechando');
+  // Abrir uma call a partir de um cartão: se já há outra call ativa, sai dela antes
+  // (o LiveKit é uma sala por vez).
+  let entrando = false;
+
+  async function entrarNaCall(roda: Roda, call: Call) {
+    if (entrando || store.busy || store.trocando) return;
+    entrando = true;
+    try {
+      if (store.presente) {
+        if (store.call?.id === call.id) {
+          naHome = false;
+          return;
+        }
+        await store.leave();
+      }
+      naHome = false;
+      await store.join(roda, call, auth.serverUrl);
+    } finally {
+      entrando = false;
+    }
+  }
+
+  const naSala = $derived(faseSala === 'sala' || faseSala === 'fechando');
 </script>
 
 {#if store.backend.kind === 'mock' && naSala}
   <p class="modo-teste">Modo de demonstração: participantes e imagens simulados.</p>
 {/if}
 
-<FundoAscii escuro={naSala || fase === 'abrindo'} />
+<FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
 {#if store.backend.kind !== 'web'}
-  <ControlesJanela maximizar={naSala} />
+  <ControlesJanela maximizar={naSala || auth.status === 'signedIn'} />
 {/if}
 
 {#if naSala}
-  <div class="tela sala" class:fechando={fase === 'fechando'}>
-    <RoomScreen {store} />
+  <div class="tela sala" class:fechando={faseSala === 'fechando'}>
+    <RoomScreen {store} {auth} {rodas} {chat} onrodas={() => (naHome = true)} />
+  </div>
+{:else if auth.status === 'checking'}
+  <div class="tela">
+    <main class="checando">
+      <h1 class="sr-only">μChat</h1>
+      <LogoMicro tamanho={90} />
+      <p role="status">{auth.error ?? 'Carregando…'}</p>
+    </main>
+  </div>
+{:else if auth.status === 'signedOut'}
+  <div class="tela">
+    <AuthScreen {auth} saindo={faseSala === 'abrindo'} />
+  </div>
+{:else if conviteCodigo}
+  <div class="tela">
+    <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
   </div>
 {:else}
   <div class="tela">
-    <JoinScreen {store} saindo={fase === 'abrindo'} />
+    <HomeScreen
+      {auth}
+      {rodas}
+      {presence}
+      {store}
+      {chat}
+      bind:aviso
+      onentrar={(roda, call) => void entrarNaCall(roda, call)}
+      onvoltar={() => (naHome = false)}
+    />
   </div>
 {/if}
 
@@ -112,5 +252,15 @@
     .modo-teste {
       display: none;
     }
+  }
+
+  .checando {
+    height: 100%;
+    display: grid;
+    place-items: center;
+    gap: 12px;
+    padding: 32px;
+    box-sizing: border-box;
+    text-align: center;
   }
 </style>

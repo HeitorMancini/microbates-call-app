@@ -141,16 +141,16 @@ impl ScreenPreset {
     }
 }
 
-/// Arguments of `join_room`. `server_url` is the token-server base URL.
+/// Arguments of `join_room`. `server_url` is the account server base URL; `room` is the
+/// voice call id (a UUID assigned by the server, formatted as a string) and
+/// `access_token` is the signed-in user's account access token (sent as
+/// `Authorization: Bearer` to `POST {server_url}/token`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinParams {
     pub server_url: String,
     pub room: String,
-    pub name: String,
-    /// Shared group password sent to the token-server.
-    #[serde(default)]
-    pub password: String,
+    pub access_token: String,
 }
 
 impl std::fmt::Debug for JoinParams {
@@ -158,8 +158,7 @@ impl std::fmt::Debug for JoinParams {
         f.debug_struct("JoinParams")
             .field("server_url", &self.server_url)
             .field("room", &self.room)
-            .field("name", &self.name)
-            .field("password", &"<redacted>")
+            .field("access_token", &"<redacted>")
             .finish()
     }
 }
@@ -214,6 +213,18 @@ mod tests {
             serde_json::to_value(p).unwrap(),
             json!({ "id": "a", "name": "A", "muted": true, "speaking": false, "sharingScreen": true, "isLocal": false })
         );
+    }
+
+    #[test]
+    fn join_params_debug_redacts_access_token() {
+        let params = JoinParams {
+            server_url: "http://26.1.2.3:7890".into(),
+            room: "11111111-1111-1111-1111-111111111111".into(),
+            access_token: "eyJ.super.secret".into(),
+        };
+        let debug = format!("{params:?}");
+        assert!(!debug.contains("eyJ.super.secret"));
+        assert!(debug.contains("<redacted>"));
     }
 
     #[test]

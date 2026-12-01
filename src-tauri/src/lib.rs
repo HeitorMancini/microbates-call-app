@@ -54,7 +54,7 @@ fn hardware_encoder_enabled(value: Option<&str>) -> bool {
     })
 }
 
-/// Monta as dependências reais (LiveKit + token-server HTTP) com fontes de mídia reais
+/// Monta as dependências reais (LiveKit + servidor HTTP) com fontes de mídia reais
 /// ou sintéticas.
 pub fn media_dependencies(hub: &MediaHub, fake: bool) -> Dependencies {
     let (audio, screen): (Arc<dyn AudioSource>, Arc<dyn ScreenCapture>) = if fake {
@@ -101,16 +101,17 @@ async fn join_room(
     svc: State<'_, RoomService>,
     server_url: String,
     room: String,
-    name: String,
-    password: Option<String>,
+    access_token: String,
 ) -> Result<(), RoomError> {
-    svc.join_room(
-        &server_url,
-        &room,
-        &name,
-        password.as_deref().unwrap_or_default(),
-    )
-    .await
+    svc.join_room(&server_url, &room, &access_token).await
+}
+
+#[tauri::command]
+async fn update_access_token(
+    svc: State<'_, RoomService>,
+    access_token: String,
+) -> Result<(), RoomError> {
+    svc.update_access_token(&access_token).await
 }
 
 #[tauri::command]
@@ -250,6 +251,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             join_room,
+            update_access_token,
             leave_room,
             set_muted,
             set_deafened,

@@ -1,0 +1,39 @@
+[package]
+name = "server"
+description = "Account-based HTTP server: auth, rodas and LiveKit tokens for Sheeshcord"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "server"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+chat-store = { path = "../chat-store" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "time", "macros"] }
+thiserror = { workspace = true }
+time = { version = "0.3", features = ["serde-well-known"] }
+tokio = { workspace = true }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[dev-dependencies]
+base64 = "0.22"
+futures-util = "0.3"
+hex = "0.4"
+http-body-util = "0.1"
+tokio-tungstenite = "0.26"
+tower = { version = "0.5", features = ["util"] }

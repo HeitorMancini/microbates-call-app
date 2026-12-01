@@ -1,9 +1,32 @@
-# Sheeshcord em produção (Oracle Cloud Always Free, Ubuntu ARM64).
+# Sheeshcord: stack de referência (produção atual: servidor doméstico x86_64, porta pública
+# 8443; a opção VM Oracle ARM64 também funciona — veja deploy/README.md).
 # Uso: cp .env.example .env && editar && docker compose up -d
 # Rede "host": o LiveKit precisa de muitas portas UDP e de ver o IP real.
 name: sheeshcord
 
 services:
+  postgres:
+    image: postgres:16
+    network_mode: host
+    restart: unless-stopped
+    # Só escuta em loopback: com "network_mode: host" o Postgres veria a interface
+    # pública da VM se não for restrito explicitamente (ao contrário do mapeamento de
+    # porta do modo bridge, que nunca expõe além do host).
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    environment:
+      POSTGRES_USER: sheeshcord
+      POSTGRES_DB: sheeshcord
+      # Gere com `openssl rand -hex 32` (NÃO use `-base64`: "+", "/" e "=" quebram o
+      # userinfo da DATABASE_URL abaixo, que interpola esta senha sem escapar).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sheeshcord -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   livekit:
     image: livekit/livekit-server:v${LIVEKIT_VERSION:-1.13.11}
     command: --config /etc/livekit.yaml
@@ -14,17 +37,42 @@ services:
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
 
-  token-server:
-    image: ${TOKEN_SERVER_IMAGE:-ghcr.io/heitormancini/sheeshcord-token-server:latest}
+  server:
+    image: ${SERVER_IMAGE:-ghcr.io/heitormancini/sheeshcord-server:latest}
     network_mode: host
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
+      # POSTGRES_PASSWORD é interpolada sem escapar: gere-a com `openssl rand -hex 32`
+      # (não `-base64`), senão "+"/"/"/"=" quebram esta URL.
+      DATABASE_URL: postgres://sheeshcord:${POSTGRES_PASSWORD}@127.0.0.1:5432/sheeshcord
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      # Chaves do chat-store (contas/chat de texto): guarde-as com o mesmo cuidado que a
+      # senha do Postgres — perdê-las torna e-mails e mensagens irrecuperáveis, e trocar
+      # APP_HMAC_KEY quebra a busca de login por e-mail (veja deploy/README.md e
+      # crates/chat-store/README.md).
+      APP_HMAC_KEY: ${APP_HMAC_KEY:?defina APP_HMAC_KEY no .env}
+      APP_DATA_KEY_V1: ${APP_DATA_KEY_V1:?defina APP_DATA_KEY_V1 no .env}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
       LIVEKIT_URL: wss://${DOMAIN:?defina DOMAIN no .env}
-      ACCESS_PASSWORD: ${ACCESS_PASSWORD:?defina ACCESS_PASSWORD no .env}
-      # Só o Caddy (mesma máquina) acessa o token-server.
-      TOKEN_SERVER_BIND: 127.0.0.1:7890
+      # HTTP(S) da API do LiveKit (ListParticipants/presença): aponta direto para o
+      # container do LiveKit na mesma VM, em vez de dar a volta por fora via Caddy/TLS.
+      LIVEKIT_API_URL: http://127.0.0.1:7880
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-https://chat.microbates.com}
+      AVATAR_DIR: /data/avatars
+      # Só o Caddy (mesma máquina) acessa o server.
+      SERVER_BIND: 127.0.0.1:7890
+      # O Caddy é o único proxy reverso na frente do server (mesma VM, rede "host"): ele
+      # sempre repassa o IP real do cliente em X-Forwarded-For, então é seguro confiar
+      # nessa última entrada do header para o rate limiter. NUNCA habilite isso se o
+      # server puder ser alcançado por qualquer outro caminho (ex.: porta exposta
+      # diretamente), senão qualquer cliente pode falsificar sua identidade no limiter.
+      TRUST_FORWARDED_FOR: "true"
+    volumes:
+      - avatars:/data/avatars
 
   caddy:
     image: caddy:2
@@ -40,3 +88,5 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  postgres_data:
+  avatars:

@@ -1,11 +1,23 @@
 # TLS automático (Let's Encrypt, HTTP-01): o DNS de {$DOMAIN} precisa apontar para esta VM
-# e as portas 80/443 precisam estar abertas.
+# e as portas 80/443 precisam estar abertas (VM Oracle). No servidor doméstico a porta pública
+# é 8443 (o app usa wss://live.microbates.com:8443): use DOMAIN=live.microbates.com:8443 e
+# um desafio ACME que funcione fora da 80/443 (DNS-01 da Hostinger); veja deploy/README.md.
 {$DOMAIN} {
-	# token-server (só escuta em 127.0.0.1)
-	handle /token {
+	# server: contas, rodas, convites, mensagens, presença, token e WS (só escuta em
+	# 127.0.0.1). /me/avatar precisa de um limite de corpo maior (upload de foto) e vem
+	# antes do matcher geral do server para ter prioridade.
+	handle /me/avatar {
+		request_body {
+			max_size 3MB
+		}
 		reverse_proxy 127.0.0.1:7890
 	}
-	handle /health {
+
+	# Named matcher: o Caddyfile só aceita um único caminho no matcher inline de um
+	# `handle`, então a lista de rotas do server precisa de um matcher nomeado com
+	# `path` (que aceita vários padrões, unidos por OR) + `handle @server`.
+	@server path /health /auth/* /me /me/* /users/* /rodas /rodas/* /calls/* /presence /invites/* /invitations /invitations/* /messages/* /ws /token
+	handle @server {
 		reverse_proxy 127.0.0.1:7890
 	}
 

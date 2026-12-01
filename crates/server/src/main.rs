@@ -1,0 +1,107 @@
+use chat_store::keyring::Keyring;
+use server::{AppState, Config, Hub, Limiter};
+use sqlx::postgres::PgPoolOptions;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,tower_http=info")),
+        )
+        .init();
+
+    let config = match Config::from_env() {
+        Ok(config) => config,
+        Err(e) => {
+            tracing::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+
+    let keyring = match Keyring::from_env() {
+        Ok(keyring) => keyring,
+        Err(e) => {
+            tracing::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+
+    let pool = match PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&config.database_url)
+        .await
+    {
+        Ok(pool) => pool,
+        Err(e) => {
+            tracing::error!("failed to connect to database: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    if let Err(e) = chat_store::MIGRATOR.run(&pool).await {
+        tracing::error!("failed to run migrations: {e}");
+        std::process::exit(1);
+    }
+
+    let listener = match tokio::net::TcpListener::bind(config.bind).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            tracing::error!(bind = %config.bind, "failed to bind: {e}");
+            std::process::exit(1);
+        }
+    };
+    tracing::info!(bind = %config.bind, "server listening");
+
+    let avatar_store = match server::avatar::AvatarStore::new(&config.avatar_dir) {
+        Ok(store) => store,
+        Err(e) => {
+            tracing::error!(dir = %config.avatar_dir, "failed to open avatar dir: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let presence = server::presence::PresenceCache::new(std::sync::Arc::new(
+        server::presence::LiveKitSource::new(
+            config.livekit_api_url.clone(),
+            config.livekit_api_key.clone(),
+            config.livekit_api_secret.clone(),
+        ),
+    ));
+
+    let state = AppState {
+        pool,
+        keyring,
+        config,
+        hub: Hub::default(),
+        limiter: Limiter::new(),
+        avatar_store,
+        presence,
+    };
+
+    let shutdown = async {
+        let ctrl_c = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
+        #[cfg(unix)]
+        let term = async {
+            if let Ok(mut s) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            {
+                s.recv().await;
+            }
+        };
+        #[cfg(not(unix))]
+        let term = std::future::pending::<()>();
+        tokio::select! {
+            () = ctrl_c => {},
+            () = term => {},
+        }
+        tracing::info!("shutting down");
+    };
+    if let Err(e) = server::serve(listener, state, shutdown).await {
+        tracing::error!("server error: {e}");
+        std::process::exit(1);
+    }
+}

@@ -5,6 +5,8 @@
   import { corDoBlob, destaqueDe, tom } from '../lib/cor';
   import type { Participant } from '../lib/types';
   import type { Brilho } from '../lib/brilho';
+  import type { AuthStore } from '../lib/auth.svelte';
+  import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
   let {
@@ -15,7 +17,12 @@
     nivel,
     estilo,
     oncontexto,
+    auth,
+    avatarKey,
   }: {
+    /** Com `auth` e `avatarKey`, mostra a foto do membro no lugar do blob gerado. */
+    auth?: AuthStore;
+    avatarKey?: string | null;
     participant: Participant;
     pequeno: boolean;
     assistindo: boolean;
@@ -109,7 +116,13 @@
         style:--cor-contorno={destaque.cor}
         bind:this={hostBrilho}
       ></span>
-      <Blobatar class="imagem" name={participant.name} animate="always" />
+      {#if auth && avatarKey}
+        <span class="foto">
+          <Avatar {auth} userId={participant.id} nome={participant.name} {avatarKey} tamanho={pequeno ? 46 : 96} />
+        </span>
+      {:else}
+        <Blobatar class="imagem" name={participant.name} animate="always" />
+      {/if}
       {#if participant.muted}
         <span class="selo selo-mudo"><Icon name="mic-off" size={pequeno ? 10 : 14} /></span>
       {/if}
@@ -166,6 +179,13 @@
   .pequeno .avatar {
     width: 46px;
     height: 46px;
+  }
+
+  .foto {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
   }
 
   :global(.imagem) {

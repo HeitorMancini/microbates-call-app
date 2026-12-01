@@ -1,13 +1,14 @@
-name: Publicar token-server
+name: Publicar server
 
-# Constrói a imagem x86_64 do token-server e publica no GHCR a cada push na main.
+# Constrói a imagem x86_64 do server e publica no GHCR a cada push na main.
 # O servidor (casa, IP dinâmico) não é acessível pelo GitHub: ele mesmo baixa a imagem nova
 # com o timer `deploy/sheeshcord-update.timer` (veja deploy/README.md).
 on:
   push:
     branches: [main]
     paths:
-      - "crates/token-server/**"
+      - "crates/server/**"
+      - "crates/chat-store/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/deploy.yml"
@@ -18,11 +19,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/heitormancini/sheeshcord-token-server
+  IMAGE: ghcr.io/heitormancini/sheeshcord-server
 
 jobs:
   image:
-    name: Imagem token-server (amd64)
+    name: Imagem server (amd64)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -39,7 +40,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: crates/token-server/Dockerfile
+          file: crates/server/Dockerfile
           platforms: linux/amd64
           push: true
           tags: |

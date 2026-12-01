@@ -2,13 +2,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use integration_tests::{find_livekit_server, LiveKitServer, TokenServer, API_KEY, API_SECRET};
+use integration_tests::{build_token, find_livekit_server, LiveKitServer, API_KEY, API_SECRET};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use livekit_api::services::room::{CreateRoomOptions, RoomClient};
 use livekit_protocol::{signal_response, SignalResponse};
 use prost::Message as _;
-use serde_json::{json, Value};
-use token_server::{Claims, TokenResponse};
+use server::livekit::Claims;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -31,17 +30,6 @@ macro_rules! require_livekit {
 
 fn log_path(test: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("livekit-{test}.log"))
-}
-
-async fn request_token(token_server: &TokenServer, room: &str, name: &str) -> TokenResponse {
-    let res = reqwest::Client::new()
-        .post(format!("{}/token", token_server.url()))
-        .json(&json!({ "room": room, "name": name }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), 200);
-    res.json().await.unwrap()
 }
 
 fn identity_of(token: &str) -> String {
@@ -99,38 +87,26 @@ async fn room_service_accepts_dev_keys() {
 }
 
 #[tokio::test]
-async fn token_server_jwt_joins_livekit_and_participants_are_listed() {
+async fn signed_jwt_joins_livekit_and_participants_are_listed() {
     let bin = require_livekit!();
     let livekit = LiveKitServer::start(&bin, &log_path("participants"))
         .await
         .unwrap();
-    let tokens = TokenServer::start(&livekit.ws_url(), API_SECRET)
-        .await
-        .unwrap();
     let room = "sheeshcord-it";
 
-    let health: Value = reqwest::get(format!("{}/health", tokens.url()))
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(health, json!({ "status": "ok" }));
+    let ana_token = build_token(API_SECRET, room, "ana");
+    let bia_token = build_token(API_SECRET, room, "bia");
 
-    let ana = request_token(&tokens, room, "ana").await;
-    let bia = request_token(&tokens, room, "bia").await;
-    assert_eq!(ana.url, livekit.ws_url());
-
-    let (_ws_ana, join_ana) = join_signal(&ana.url, &ana.token).await;
-    let (_ws_bia, join_bia) = join_signal(&bia.url, &bia.token).await;
+    let (_ws_ana, join_ana) = join_signal(&livekit.ws_url(), &ana_token).await;
+    let (_ws_bia, join_bia) = join_signal(&livekit.ws_url(), &bia_token).await;
     assert_eq!(join_ana.room.unwrap().name, room);
     assert_eq!(
         join_bia.participant.unwrap().identity,
-        identity_of(&bia.token)
+        identity_of(&bia_token)
     );
 
     let client = RoomClient::with_api_key(&livekit.http_url(), API_KEY, API_SECRET);
-    let mut expected = vec![identity_of(&ana.token), identity_of(&bia.token)];
+    let mut expected = vec![identity_of(&ana_token), identity_of(&bia_token)];
     expected.sort();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let participants = loop {
@@ -157,28 +133,15 @@ async fn livekit_rejects_token_signed_with_wrong_secret() {
     let livekit = LiveKitServer::start(&bin, &log_path("wrong-secret"))
         .await
         .unwrap();
-    let tokens = TokenServer::start(&livekit.ws_url(), "wrongsecretwrongsecretwrongsecret00")
-        .await
-        .unwrap();
 
-    let res = request_token(&tokens, "sheeshcord-it", "eve").await;
-    let result = tokio_tungstenite::connect_async(rtc_url(&res.url, &res.token)).await;
+    let token = build_token(
+        "wrongsecretwrongsecretwrongsecret00",
+        "sheeshcord-it",
+        "eve",
+    );
+    let result = tokio_tungstenite::connect_async(rtc_url(&livekit.ws_url(), &token)).await;
     assert!(
         result.is_err(),
         "LiveKit accepted a token with a bad signature"
     );
-}
-
-#[tokio::test]
-async fn token_server_returns_400_over_real_http() {
-    let tokens = TokenServer::start("ws://127.0.0.1:7880", API_SECRET)
-        .await
-        .unwrap();
-    let res = reqwest::Client::new()
-        .post(format!("{}/token", tokens.url()))
-        .json(&json!({ "room": "", "name": "x" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), 400);
 }

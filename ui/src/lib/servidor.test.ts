@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { tokenEndpoint } from './servidor';
+import { apiBase, tokenEndpoint } from './servidor';
+
+describe('apiBase', () => {
+  it('converte o esquema do servidor para a base HTTP', () => {
+    expect(apiBase('wss://h')).toBe('https://h');
+    expect(apiBase('ws://h:1/')).toBe('http://h:1');
+    expect(apiBase('http://h:1')).toBe('http://h:1');
+    expect(apiBase('h:7890')).toBe('http://h:7890');
+  });
+});
 
 describe('tokenEndpoint', () => {
   it('converte o esquema do servidor para o endpoint HTTP de token', () => {

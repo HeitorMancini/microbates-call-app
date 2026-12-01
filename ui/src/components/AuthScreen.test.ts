@@ -1,0 +1,71 @@
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthStore } from '../lib/auth.svelte';
+import AuthScreen from './AuthScreen.svelte';
+
+const BASE = 'https://contas.teste';
+
+function jsonRes(body: unknown, status = 200): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function urlOf(input: RequestInfo | URL): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+describe('AuthScreen', () => {
+  it('não tem campo de senha da sala nem de servidor (login só por conta)', () => {
+    const auth = new AuthStore('wss://contas.teste', vi.fn());
+    render(AuthScreen, { auth });
+    expect(screen.queryByLabelText(/senha da sala|servidor/i)).toBeNull();
+  });
+
+  it('alterna entre entrar e criar conta, mostrando/escondendo o campo de usuário', async () => {
+    const auth = new AuthStore('wss://contas.teste', vi.fn());
+    render(AuthScreen, { auth });
+
+    expect(screen.queryByLabelText('Nome de usuário')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Criar uma conta' }));
+    expect(screen.getByLabelText('Nome de usuário')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Já tenho uma conta' }));
+    expect(screen.queryByLabelText('Nome de usuário')).toBeNull();
+  });
+
+  it('cadastro exige nome de usuário', async () => {
+    const auth = new AuthStore('wss://contas.teste', vi.fn());
+    render(AuthScreen, { auth });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Criar uma conta' }));
+    await fireEvent.input(screen.getByLabelText('E-mail'), { target: { value: 'ana@exemplo.com' } });
+    await fireEvent.input(screen.getByLabelText('Senha'), { target: { value: '12345678' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Criar conta' }));
+
+    const username = screen.getByLabelText('Nome de usuário');
+    expect(username).toHaveAttribute('aria-invalid', 'true');
+    expect(username).toHaveFocus();
+  });
+
+  it('mostra o erro da API num role=alert', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (urlOf(input) === `${BASE}/auth/login`) return jsonRes({ error: 'E-mail ou senha incorretos.' }, 401);
+      return jsonRes({ error: 'inesperado' }, 500);
+    });
+    const auth = new AuthStore('wss://contas.teste', fetchMock);
+    render(AuthScreen, { auth });
+
+    await fireEvent.input(screen.getByLabelText('E-mail'), { target: { value: 'ana@exemplo.com' } });
+    await fireEvent.input(screen.getByLabelText('Senha'), { target: { value: 'errada123' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('E-mail ou senha incorretos.');
+  });
+});

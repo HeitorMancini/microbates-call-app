@@ -3,11 +3,25 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createMockBackend } from '../lib/mock';
 import { RoomStore } from '../lib/room.svelte';
+import type { Call, Roda } from '../lib/types';
 import ControlBar from './ControlBar.svelte';
 
+const roda: Roda = {
+  id: 'roda-1',
+  name: 'Roda Teste',
+  ownerId: 'user-1',
+  channelId: 'channel-1',
+  memberCount: 1,
+  role: 'owner',
+  calls: [],
+  unread: 0,
+};
+const call: Call = { id: 'call-1', rodaId: roda.id, name: 'resenha', position: 0 };
+roda.calls = [call];
+
 async function setup() {
-  const store = new RoomStore(createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false }));
-  await store.join({ serverUrl: 'ws://h', room: 'resenha', name: 'Ana' });
+  const store = new RoomStore(createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false }), () => Promise.resolve('tok'));
+  await store.join(roda, call, 'ws://h');
   render(ControlBar, { store });
   return { store, user: userEvent.setup() };
 }

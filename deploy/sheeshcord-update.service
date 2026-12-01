@@ -1,5 +1,5 @@
 [Unit]
-Description=Atualiza o token-server do Sheeshcord (GHCR)
+Description=Atualiza o server do Sheeshcord (GHCR)
 
 [Service]
 Type=oneshot
