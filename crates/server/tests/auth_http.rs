@@ -286,3 +286,29 @@ async fn expired_or_revoked_jwt_is_401() {
     let (status, _) = send(app2, authed_get("/me", &valid_token)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn oversized_login_body_is_413_but_normal_body_still_works() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let app = app(pool);
+
+    // A 64 KiB body is well past the 16 KiB auth body limit and must be rejected with
+    // 413 before the handler (and the JSON parser) ever see it.
+    let oversized = Request::builder()
+        .method(Method::POST)
+        .uri("/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(vec![b'a'; 64 * 1024]))
+        .unwrap();
+    let res = app.clone().oneshot(oversized).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // A normal, well-under-the-limit login body is unaffected by the new limit (still
+    // reaches the handler and gets the usual "unauthorized" treatment for a
+    // non-existent account, not a body-size error).
+    let normal = json!({ "email": "nobody@example.com", "password": "whatever1" });
+    let (status, _) = send(app, post("/auth/login", normal)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
@@ -143,7 +143,7 @@ async fn register(
 
     let Json(req) = match body {
         Ok(body) => body,
-        Err(rejection) => return error(StatusCode::BAD_REQUEST, rejection.body_text()),
+        Err(rejection) => return error(rejection.status(), rejection.body_text()),
     };
 
     match auth::register(
@@ -193,7 +193,7 @@ async fn login(
 
     let Json(req) = match body {
         Ok(body) => body,
-        Err(rejection) => return error(StatusCode::BAD_REQUEST, rejection.body_text()),
+        Err(rejection) => return error(rejection.status(), rejection.body_text()),
     };
 
     match auth::login(&state.pool, &state.keyring, &req.email, &req.password).await {
@@ -220,7 +220,7 @@ async fn refresh(
 ) -> Response {
     let Json(req) = match body {
         Ok(body) => body,
-        Err(rejection) => return error(StatusCode::BAD_REQUEST, rejection.body_text()),
+        Err(rejection) => return error(rejection.status(), rejection.body_text()),
     };
 
     match sessions::rotate_session(&state.pool, req.session_id, &req.refresh_token).await {
@@ -349,11 +349,23 @@ impl FromRequestParts<Arc<AppState>> for AuthUser {
     }
 }
 
+/// Max JSON body accepted by the body-taking auth endpoints (register/login/refresh).
+/// Tight and explicit rather than relying on axum's default 2 MiB `Json` cap, since
+/// these are public, unauthenticated endpoints: a well-formed request body here is at
+/// most a username/email/password/refresh-token tuple, nowhere near this size. Scoped
+/// to just this sub-router (not applied globally) so later routes with legitimately
+/// larger bodies, e.g. Task 4A's avatar upload, can set their own limit.
+const AUTH_BODY_LIMIT_BYTES: usize = 16 * 1024;
+
 pub fn router() -> Router<Arc<AppState>> {
-    Router::new()
+    let body_limited = Router::new()
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
+        .layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT_BYTES));
+
+    Router::new()
+        .merge(body_limited)
         .route("/auth/logout", post(logout))
         .route("/me", get(me))
 }
