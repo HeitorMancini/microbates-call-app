@@ -85,6 +85,8 @@ pub enum InviteError {
     AlreadyInvited,
     #[error("cannot invite yourself")]
     SelfInvite,
+    #[error("forbidden")]
+    Forbidden,
 }
 
 impl From<RepoError> for InviteError {
@@ -92,6 +94,7 @@ impl From<RepoError> for InviteError {
         match err {
             RepoError::Db(err) => InviteError::Db(err),
             RepoError::NotFound => InviteError::NotFound,
+            RepoError::Forbidden => InviteError::Forbidden,
             // The helpers this conversion is used with (`add_member_tx`, `load_roda`)
             // never actually produce the other `RepoError` variants; this arm only
             // exists so the `?` operator type-checks.
@@ -681,14 +684,16 @@ pub async fn redeem_invite(pool: &PgPool, code: &str, user: Uuid) -> Result<Roda
         .map_err(InviteError::from)
 }
 
-/// Revokes an invite link. Owner-only.
+/// Revokes an invite link. Allowed for the link's creator or the roda's owner, as long
+/// as they are still a live member (a creator who has since left the roda cannot
+/// revoke it); anyone else is `Forbidden`.
 pub async fn revoke_invite(pool: &PgPool, code: &str, by: Uuid) -> Result<(), RepoError> {
-    let roda_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT roda_id FROM roda_invites WHERE code = $1")
+    let row: Option<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT roda_id, created_by FROM roda_invites WHERE code = $1")
             .bind(code)
             .fetch_optional(pool)
             .await?;
-    let Some(roda_id) = roda_id else {
+    let Some((roda_id, created_by)) = row else {
         return Err(RepoError::NotFound);
     };
 
@@ -699,9 +704,13 @@ pub async fn revoke_invite(pool: &PgPool, code: &str, by: Uuid) -> Result<(), Re
             .fetch_optional(pool)
             .await?;
 
-    match role.as_deref() {
-        Some("owner") => {}
-        _ => return Err(RepoError::Forbidden),
+    let allowed = match role.as_deref() {
+        Some("owner") => true,
+        Some(_) => created_by == by,
+        None => false,
+    };
+    if !allowed {
+        return Err(RepoError::Forbidden);
     }
 
     sqlx::query(
@@ -723,6 +732,18 @@ pub async fn invite_user(
     username: &str,
 ) -> Result<Invitation, InviteError> {
     let mut tx = pool.begin().await?;
+
+    let caller_role: Option<String> = sqlx::query_scalar(
+        "SELECT rm.role FROM roda_members rm JOIN rodas r ON r.id = rm.roda_id \
+         WHERE rm.roda_id = $1 AND rm.user_id = $2 AND r.deleted_at IS NULL",
+    )
+    .bind(roda)
+    .bind(by)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if caller_role.is_none() {
+        return Err(InviteError::Forbidden);
+    }
 
     let invitee_id: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM users WHERE LOWER(username) = LOWER($1) AND deleted_at IS NULL",

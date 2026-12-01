@@ -5,7 +5,6 @@ use chat_store::repo::{messages, RepoError};
 use common::test_pool;
 use sqlx::PgPool;
 use std::sync::Arc;
-use std::time::Duration as StdDuration;
 use time::Duration;
 use uuid::Uuid;
 
@@ -330,7 +329,7 @@ async fn redeem_twice_is_already_member_and_does_not_burn_a_use() {
     assert_eq!(uses, 1, "re-redeeming must not burn an extra use");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_redeems_of_max_uses_1_admit_exactly_one() {
     let Some(pool) = test_pool().await else {
         return;
@@ -347,20 +346,29 @@ async fn concurrent_redeems_of_max_uses_1_admit_exactly_one() {
         .await
         .expect("create_invite_link should succeed");
 
+    // A two-party barrier releases both redeems at the same instant (rather than a
+    // fixed sleep), so they genuinely contend for the invite row's `FOR UPDATE` lock on
+    // separate OS threads (`flavor = "multi_thread"`).
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+
     let pool_a = pool.clone();
     let code_a = link.code.clone();
+    let barrier_a = barrier.clone();
+    let handle_a = tokio::spawn(async move {
+        barrier_a.wait().await;
+        rodas::redeem_invite(&pool_a, &code_a, first_user).await
+    });
+
     let pool_b = pool.clone();
     let code_b = link.code.clone();
+    let barrier_b = barrier.clone();
+    let handle_b = tokio::spawn(async move {
+        barrier_b.wait().await;
+        rodas::redeem_invite(&pool_b, &code_b, second_user).await
+    });
 
-    let (result_a, result_b) = tokio::join!(
-        async move { rodas::redeem_invite(&pool_a, &code_a, first_user).await },
-        async move {
-            // Give the first redemption a head start acquiring the row lock, keeping the
-            // outcome deterministic: exactly one succeeds, the other sees Exhausted.
-            tokio::time::sleep(StdDuration::from_millis(50)).await;
-            rodas::redeem_invite(&pool_b, &code_b, second_user).await
-        }
-    );
+    let result_a = handle_a.await.expect("task a should not panic");
+    let result_b = handle_b.await.expect("task b should not panic");
 
     let successes = [&result_a, &result_b].iter().filter(|r| r.is_ok()).count();
     assert_eq!(successes, 1, "exactly one concurrent redeem must succeed");
@@ -378,6 +386,80 @@ async fn concurrent_redeems_of_max_uses_1_admit_exactly_one() {
         .await
         .expect("read uses");
     assert_eq!(uses, 1);
+}
+
+#[tokio::test]
+async fn revoke_invite_allows_creator_or_owner_but_not_other_members() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let owner = create_user(&pool, "ronda").await;
+    let creator_member = create_user(&pool, "stewart").await;
+    let other_member = create_user(&pool, "tina").await;
+    let roda = rodas::create_roda(&pool, owner, "Turma")
+        .await
+        .expect("create_roda should succeed");
+    rodas::add_member(&pool, roda.id, creator_member)
+        .await
+        .expect("add_member should succeed");
+    rodas::add_member(&pool, roda.id, other_member)
+        .await
+        .expect("add_member should succeed");
+
+    // The link's creator (a plain member, not the owner) can revoke their own link.
+    let own_link =
+        rodas::create_invite_link(&pool, roda.id, creator_member, Duration::hours(1), None)
+            .await
+            .expect("create_invite_link should succeed");
+    rodas::revoke_invite(&pool, &own_link.code, creator_member)
+        .await
+        .expect("creator should be able to revoke their own link");
+
+    // A different plain member cannot revoke someone else's link.
+    let other_link =
+        rodas::create_invite_link(&pool, roda.id, creator_member, Duration::hours(1), None)
+            .await
+            .expect("create_invite_link should succeed");
+    let err = rodas::revoke_invite(&pool, &other_link.code, other_member)
+        .await
+        .expect_err("a non-creator plain member cannot revoke another member's link");
+    assert!(matches!(err, RepoError::Forbidden));
+
+    // The owner can revoke a link created by someone else.
+    rodas::revoke_invite(&pool, &other_link.code, owner)
+        .await
+        .expect("owner should be able to revoke any link");
+
+    let revoked_at: Option<time::OffsetDateTime> =
+        sqlx::query_scalar("SELECT revoked_at FROM roda_invites WHERE code = $1")
+            .bind(&other_link.code)
+            .fetch_one(&pool)
+            .await
+            .expect("read revoked_at");
+    assert!(revoked_at.is_some());
+}
+
+#[tokio::test]
+async fn invite_user_and_create_invite_link_require_caller_membership() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let owner = create_user(&pool, "ursula").await;
+    let outsider = create_user(&pool, "vance").await;
+    create_user(&pool, "wade").await;
+    let roda = rodas::create_roda(&pool, owner, "Turma")
+        .await
+        .expect("create_roda should succeed");
+
+    let err = rodas::invite_user(&pool, roda.id, outsider, "wade")
+        .await
+        .expect_err("a non-member cannot invite by username");
+    assert!(matches!(err, InviteError::Forbidden));
+
+    let err = rodas::create_invite_link(&pool, roda.id, outsider, Duration::hours(1), None)
+        .await
+        .expect_err("a non-member cannot create an invite link");
+    assert!(matches!(err, RepoError::Forbidden));
 }
 
 #[tokio::test]
