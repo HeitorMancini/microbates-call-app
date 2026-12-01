@@ -76,6 +76,15 @@ pub struct RunConfig {
     pub duration: Duration,
     pub connect_timeout: Duration,
     pub subscribe_timeout: Duration,
+    /// Account-server access tokens (one per simulated client, cycled if fewer than
+    /// `participants`). When non-empty, `room` is the call UUID and tokens are exchanged
+    /// for LiveKit credentials via `POST {token_server_url}/token` instead of minting
+    /// LiveKit JWTs locally with `api_key`/`api_secret`. See `README.md` for how to seed
+    /// throwaway accounts for this mode.
+    pub access_tokens: Vec<String>,
+    /// Account-server base URL (e.g. `http://127.0.0.1:8080`), required when
+    /// `access_tokens` is non-empty.
+    pub token_server_url: Option<String>,
 }
 
 impl Default for RunConfig {
@@ -95,6 +104,8 @@ impl Default for RunConfig {
             duration: Duration::from_secs(20),
             connect_timeout: Duration::from_secs(15),
             subscribe_timeout: Duration::from_secs(20),
+            access_tokens: Vec::new(),
+            token_server_url: None,
         }
     }
 }
@@ -114,6 +125,9 @@ impl RunConfig {
         if self.fps == 0 || self.bitrate_kbps == 0 || self.duration.is_zero() {
             bail!("fps, bitrate e duração devem ser > 0");
         }
+        if !self.access_tokens.is_empty() && self.token_server_url.is_none() {
+            bail!("--access-token requer --token-server-url (ou TOKEN_SERVER_URL)");
+        }
         Ok(())
     }
 
@@ -129,6 +143,39 @@ impl RunConfig {
             .to_jwt()
             .context("falha ao gerar token")
     }
+
+    /// Exchanges one of `access_tokens` (cycled by `index`) for LiveKit credentials via
+    /// the real account server's `POST {token_server_url}/token`. `room` must be the call
+    /// UUID. Never logs the access token or the returned LiveKit token.
+    async fn exchange_access_token(&self, index: usize, viewer: bool) -> anyhow::Result<Creds> {
+        let base = self
+            .token_server_url
+            .as_deref()
+            .context("token_server_url ausente")?;
+        let access_token = &self.access_tokens[index % self.access_tokens.len()];
+        let endpoint = format!("{}/token", base.trim_end_matches('/'));
+        let res = reqwest::Client::new()
+            .post(&endpoint)
+            .bearer_auth(access_token)
+            .json(&serde_json::json!({ "room": self.room, "viewer": viewer }))
+            .send()
+            .await
+            .with_context(|| format!("falha ao contatar {endpoint}"))?;
+        let status = res.status();
+        if !status.is_success() {
+            let body = res.text().await.unwrap_or_default();
+            bail!("token-server respondeu {status}: {body}");
+        }
+        res.json::<Creds>()
+            .await
+            .context("resposta do token-server não é {token,url}")
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Creds {
+    token: String,
+    url: String,
 }
 
 struct Client {
@@ -138,16 +185,26 @@ struct Client {
     connected_at: Instant,
 }
 
-async fn connect(cfg: &RunConfig, identity: String) -> anyhow::Result<(Client, RoomEvents)> {
-    let token = cfg.token(&identity)?;
+async fn connect(
+    cfg: &RunConfig,
+    identity: String,
+    index: usize,
+    viewer: bool,
+) -> anyhow::Result<(Client, RoomEvents)> {
+    let (url, token) = if cfg.access_tokens.is_empty() {
+        (cfg.url.clone(), cfg.token(&identity)?)
+    } else {
+        let creds = cfg.exchange_access_token(index, viewer).await?;
+        (creds.url, creds.token)
+    };
     let started = Instant::now();
     let (room, events) = tokio::time::timeout(
         cfg.connect_timeout,
-        Room::connect(&cfg.url, &token, RoomOptions::default()),
+        Room::connect(&url, &token, RoomOptions::default()),
     )
     .await
     .with_context(|| format!("{identity}: timeout ao conectar"))?
-    .with_context(|| format!("{identity}: falha ao conectar em {}", cfg.url))?;
+    .with_context(|| format!("{identity}: falha ao conectar em {url}"))?;
     let connected_at = Instant::now();
     Ok((
         Client {
@@ -316,7 +373,12 @@ pub async fn run(
             format!("viewer-{i}")
         }
     });
-    let connected = join_all(identities.map(|id| connect(cfg, id))).await;
+    let connected = join_all(
+        identities
+            .enumerate()
+            .map(|(i, id)| connect(cfg, id, i, i != 0)),
+    )
+    .await;
     let mut clients = Vec::with_capacity(connected.len());
     let mut viewers = Vec::new();
     for (i, res) in connected.into_iter().enumerate() {
@@ -476,8 +538,24 @@ mod tests {
                 fps: 0,
                 ..Default::default()
             },
+            RunConfig {
+                access_tokens: vec!["tok1".into()],
+                token_server_url: None,
+                ..Default::default()
+            },
         ] {
             assert!(bad.validate().is_err());
         }
+    }
+
+    #[test]
+    fn access_tokens_with_server_url_is_valid() {
+        assert!(RunConfig {
+            access_tokens: vec!["tok1".into(), "tok2".into()],
+            token_server_url: Some("http://127.0.0.1:8080".into()),
+            ..Default::default()
+        }
+        .validate()
+        .is_ok());
     }
 }

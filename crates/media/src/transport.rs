@@ -438,6 +438,14 @@ impl Transport for LiveKitTransport {
         let (room, room_events) = Room::connect(url, token, options).await?;
         let local = room.local_participant();
         let local_identity = local.identity().to_string();
+        // The display name comes from the token's `name` claim (set server-side from
+        // the signed-in user's profile), same fallback as `describe()` for remotes.
+        let local_name_raw = local.name();
+        let local_name = if local_name_raw.is_empty() {
+            local_identity.clone()
+        } else {
+            local_name_raw
+        };
 
         let source = NativeAudioSource::new(
             AudioSourceOptions {
@@ -535,6 +543,7 @@ impl Transport for LiveKitTransport {
         });
         Ok(Session {
             local_identity,
+            local_name,
             participants,
             events: rx,
         })

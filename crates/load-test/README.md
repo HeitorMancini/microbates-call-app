@@ -31,6 +31,35 @@ cargo run -p load-test --release -- -n 4 --width 1280 --height 720 --codec h264 
 Credenciais: `--api-key/--api-secret` ou `LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET`
 (padrão: chaves de desenvolvimento do `deploy/livekit.dev.yaml`). `--url` ou `LIVEKIT_URL`.
 
+### Rodando contra o servidor de contas (`--access-token`)
+
+Por padrão a ferramenta minta JWTs do LiveKit localmente com `--api-key`/`--api-secret`,
+sem passar pelo servidor de contas (`crates/server`). Para medir o caminho real usado
+pelo app (join com token de conta, `POST {token-server-url}/token`), passe uma lista de
+tokens de acesso em vez das chaves do LiveKit:
+
+```powershell
+cargo run -p load-test --release -- -n 7 `
+  --room <uuid-da-chamada> `
+  --token-server-url http://127.0.0.1:8080 `
+  --access-token tok-1,tok-2,tok-3,tok-4,tok-5,tok-6,tok-7
+```
+
+- `--room`/`-n` nesse modo é o **UUID da chamada** (`call.id`), não um nome livre —
+  veja `crates/server/src/token_route.rs`.
+- Um token é usado por cliente, em ciclo se houver menos tokens que `--participants`
+  (um único token para todos colide: o servidor derruba a conexão anterior do mesmo
+  usuário ao reconectar). Para N participantes distintos, gere N contas descartáveis:
+  1. `POST /auth/register` N vezes (um e-mail/senha por conta) e guarde os
+     `access_token`s retornados;
+  2. com uma dessas contas, `POST /rodas` para criar uma roda e `POST /rodas/{id}/calls`
+     para criar a chamada cujo `id` você vai passar em `--room`;
+  3. convide as outras contas para a roda (`POST /rodas/{id}/invites` + `POST
+     /invites/{code}/redeem` com cada token, ou `POST /rodas/{id}/invitations` se
+     preferir convite direto) para que todas passem na checagem de membro do `/token`.
+- Tokens nunca são logados; passe-os por `--access-token`/`LOADTEST_ACCESS_TOKEN`
+  (valor com `hide_env_values`), não por variáveis que apareçam em logs de shell.
+
 | Limite             | Opção                | Padrão |
 | ------------------ | -------------------- | ------ |
 | bitrate mínimo     | `--min-bitrate-kbps` | 1000   |

@@ -101,16 +101,9 @@ async fn join_room(
     svc: State<'_, RoomService>,
     server_url: String,
     room: String,
-    name: String,
-    password: Option<String>,
+    access_token: String,
 ) -> Result<(), RoomError> {
-    svc.join_room(
-        &server_url,
-        &room,
-        &name,
-        password.as_deref().unwrap_or_default(),
-    )
-    .await
+    svc.join_room(&server_url, &room, &access_token).await
 }
 
 #[tauri::command]

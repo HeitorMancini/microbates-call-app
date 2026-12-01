@@ -24,15 +24,14 @@ struct Client {
 async fn join(
     tokens: &HttpTokenProvider,
     token_url: &str,
-    name: &str,
+    access_token: &str,
     hardware_encoder: bool,
 ) -> Client {
     let creds = tokens
         .fetch_token(&JoinParams {
             server_url: token_url.to_owned(),
             room: "media-it".to_owned(),
-            name: name.to_owned(),
-            password: String::new(),
+            access_token: access_token.to_owned(),
         })
         .await
         .expect("token");

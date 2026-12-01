@@ -321,7 +321,7 @@ impl Actor {
 
         let local = Participant {
             id: session.local_identity,
-            name: params.name.clone(),
+            name: session.local_name,
             muted: self.effective_mic_muted(),
             speaking: false,
             sharing_screen: self.sharing.is_some(),

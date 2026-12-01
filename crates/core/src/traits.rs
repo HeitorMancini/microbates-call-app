@@ -42,6 +42,10 @@ pub enum TransportEvent {
 
 pub struct Session {
     pub local_identity: String,
+    /// Display name of the local participant, taken from the LiveKit token's `name`
+    /// claim (which the server derives from the signed-in user's profile, never from
+    /// client input).
+    pub local_name: String,
     pub participants: Vec<RemoteParticipant>,
     /// Closing this channel is treated like [`TransportEvent::Disconnected`].
     pub events: mpsc::Receiver<TransportEvent>,

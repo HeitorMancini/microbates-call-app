@@ -42,14 +42,18 @@ impl MockTokenProvider {
 #[async_trait]
 impl TokenProvider for MockTokenProvider {
     async fn fetch_token(&self, params: &JoinParams) -> Result<Credentials, BoxError> {
-        let (room, name) = (&params.room, &params.name);
+        let (room, access_token) = (&params.room, &params.access_token);
         let mut state = lock(&self.state);
         state.calls += 1;
         if let Some(err) = &state.error {
             return Err(err.clone().into());
         }
+        // The `::` separator lets `MockTransport::connect` recover `access_token` as the
+        // simulated participant display name, standing in for the real flow where the
+        // server embeds the signed-in user's display name in the LiveKit token's `name`
+        // claim.
         Ok(Credentials {
-            token: format!("mock-token-{}-{room}-{name}", state.calls),
+            token: format!("mock-token-{}-{room}::{access_token}", state.calls),
             url: "ws://mock".to_owned(),
         })
     }
@@ -149,8 +153,10 @@ impl Transport for MockTransport {
         }
         let (tx, rx) = mpsc::channel(64);
         state.sender = Some(tx);
+        let local_name = token.rsplit("::").next().unwrap_or_default().to_owned();
         Ok(Session {
             local_identity: format!("local-{}", state.connect_calls),
+            local_name,
             participants: state.initial_participants.clone(),
             events: rx,
         })
