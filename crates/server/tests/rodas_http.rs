@@ -142,11 +142,19 @@ async fn create_list_delete_roda_ownership() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body.as_array().unwrap().len(), 1);
 
-    // A non-owner cannot delete.
+    // A non-member (stranger) cannot delete: 403, not 404 -- the roda itself is alive.
     let (outsider_token, _outsider_id) = register(shared, "bea").await;
     let (status, body) = send(
         app(pool.clone()),
         authed_delete(&format!("/rodas/{roda_id}"), &outsider_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // An unknown/deleted roda id is 404, even for an authenticated caller.
+    let (status, body) = send(
+        app(pool.clone()),
+        authed_delete(&format!("/rodas/{}", Uuid::now_v7()), &outsider_token),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
@@ -226,14 +234,26 @@ async fn add_call_owner_only_and_chat_unchanged() {
         .unwrap();
     let channel_id_before = roda.channel_id;
 
-    // A complete stranger (not a member at all) gets 404, not 403: this mirrors the
-    // repo's own `add_call` membership query (it joins on `roda_members`, so an absent
-    // row cannot be told apart from an unknown/deleted roda at that layer).
+    // A complete stranger (not a member at all) gets 403: the roda itself is alive,
+    // it's the caller who lacks membership.
     let (stranger_token, _stranger_id) = register(shared.clone(), "edu").await;
     let (status, body) = send(
         app(pool.clone()),
         authed_post(
             &format!("/rodas/{}/calls", roda.id),
+            &stranger_token,
+            json!({ "name": "Segunda" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // An unknown/deleted roda id is 404, even for a valid name and an authenticated
+    // caller.
+    let (status, body) = send(
+        app(pool.clone()),
+        authed_post(
+            &format!("/rodas/{}/calls", Uuid::now_v7()),
             &stranger_token,
             json!({ "name": "Segunda" }),
         ),
@@ -416,6 +436,26 @@ async fn invite_link_roundtrip_preview_then_redeem() {
     let roda = chat_store::repo::rodas::create_roda(&pool, owner_id, "Roda Leo")
         .await
         .unwrap();
+
+    // A stranger cannot create an invite link for a live roda they don't belong to: 403.
+    let (stranger_token, _stranger_id) = register(shared.clone(), "leostranger").await;
+    let (status, body) = send(
+        app(pool.clone()),
+        authed_post_empty(&format!("/rodas/{}/invites", roda.id), &stranger_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // An unknown/deleted roda id is 404.
+    let (status, body) = send(
+        app(pool.clone()),
+        authed_post_empty(
+            &format!("/rodas/{}/invites", Uuid::now_v7()),
+            &stranger_token,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 
     let (status, body) = send(
         app(pool.clone()),
@@ -639,7 +679,33 @@ async fn invite_by_username_then_target_sees_and_accepts() {
     let roda = chat_store::repo::rodas::create_roda(&pool, owner_id, "Roda Uma")
         .await
         .unwrap();
-    let (target_token, _target_id) = register(shared, "vic").await;
+    let (target_token, _target_id) = register(shared.clone(), "vic").await;
+
+    // A caller who isn't a member of a live roda gets 403, not the repo's own
+    // Forbidden-for-everything mapping.
+    let (stranger_token, _stranger_id) = register(shared, "vicstranger").await;
+    let (status, body) = send(
+        app(pool.clone()),
+        authed_post(
+            &format!("/rodas/{}/invitations", roda.id),
+            &stranger_token,
+            json!({ "username": "vic" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // An unknown/deleted roda id is 404.
+    let (status, body) = send(
+        app(pool.clone()),
+        authed_post(
+            &format!("/rodas/{}/invitations", Uuid::now_v7()),
+            &stranger_token,
+            json!({ "username": "vic" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 
     // Case-insensitive username match.
     let (status, body) = send(

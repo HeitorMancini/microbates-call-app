@@ -44,7 +44,11 @@ const INVALID_CREDENTIALS_MESSAGE: &str = "credenciais inválidas";
 /// Client key for rate limiting: the TCP peer address by default. Only trusts the last
 /// `X-Forwarded-For` entry when `Config.trust_forwarded_for` is explicitly enabled (see
 /// its doc comment for why this is not the default).
-fn client_key(headers: &HeaderMap, peer: Option<SocketAddr>, trust_forwarded_for: bool) -> String {
+pub(crate) fn client_key(
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+    trust_forwarded_for: bool,
+) -> String {
     if trust_forwarded_for {
         if let Some(value) = headers
             .get("x-forwarded-for")

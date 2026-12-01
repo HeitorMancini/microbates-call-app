@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use time::Duration;
 use uuid::Uuid;
 
-use crate::auth_routes::AuthUser;
+use crate::auth_routes::{client_key, AuthUser};
 use crate::limiter::Rule;
 use crate::AppState;
 
@@ -45,25 +45,6 @@ const DEFAULT_INVITE_TTL: Duration = Duration::days(7);
 /// Max JSON body accepted by these routes: at most a roda/call name or a username,
 /// nowhere near axum's default 2 MiB `Json` cap.
 const BODY_LIMIT_BYTES: usize = 4 * 1024;
-
-/// Client key for the username-lookup rate limiter: the TCP peer address by default,
-/// mirroring `auth_routes::client_key` (duplicated rather than shared across modules,
-/// matching this crate's existing per-file convention).
-fn client_key(headers: &HeaderMap, peer: Option<SocketAddr>, trust_forwarded_for: bool) -> String {
-    if trust_forwarded_for {
-        if let Some(value) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit(',').next())
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-        {
-            return value;
-        }
-    }
-    peer.map(|p| p.ip().to_string())
-        .unwrap_or_else(|| "unknown".to_owned())
-}
 
 /// Parses a path segment as a UUID, or a 400 response.
 fn parse_uuid(raw: &str) -> Result<Uuid, Box<Response>> {
@@ -207,6 +188,38 @@ async fn roda_is_alive(pool: &sqlx::PgPool, roda: Uuid) -> Result<bool, sqlx::Er
     Ok(id.is_some())
 }
 
+/// Pre-check shared by every handler that must split "stranger" (403) from
+/// "roda deleted/unknown" (404) *before* delegating to a repo function whose own error
+/// mapping can't always tell the two apart (several of them collapse both cases into a
+/// single `NotFound`/`Forbidden` because their SQL already filters on `deleted_at IS
+/// NULL` in the same query that checks membership). Owner-only checks (e.g. "member but
+/// not owner") are still left to the repo call that follows.
+async fn require_member(
+    pool: &sqlx::PgPool,
+    roda_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), Box<Response>> {
+    match roda_is_alive(pool, roda_id).await {
+        Ok(true) => {}
+        Ok(false) => return Err(Box::new(error(StatusCode::NOT_FOUND, "não encontrado"))),
+        Err(_) => {
+            return Err(Box::new(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "erro interno",
+            )))
+        }
+    }
+
+    match rodas::get_member_role(pool, roda_id, user_id).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(Box::new(error(StatusCode::FORBIDDEN, "proibido"))),
+        Err(_) => Err(Box::new(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "erro interno",
+        ))),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct CreateRodaRequest {
     name: String,
@@ -262,6 +275,9 @@ async fn add_call(
         Ok(name) => name,
         Err(resp) => return *resp,
     };
+    if let Err(resp) = require_member(&state.pool, roda_id, user.user_id).await {
+        return *resp;
+    }
 
     match rodas::add_call(&state.pool, roda_id, user.user_id, name).await {
         Ok(call) => (StatusCode::CREATED, Json(CallDto::from(call))).into_response(),
@@ -295,16 +311,8 @@ async fn list_members(
         Err(resp) => return *resp,
     };
 
-    match roda_is_alive(&state.pool, roda_id).await {
-        Ok(true) => {}
-        Ok(false) => return error(StatusCode::NOT_FOUND, "não encontrado"),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
-    }
-
-    match rodas::get_member_role(&state.pool, roda_id, user.user_id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return error(StatusCode::FORBIDDEN, "proibido"),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
+    if let Err(resp) = require_member(&state.pool, roda_id, user.user_id).await {
+        return *resp;
     }
 
     match rodas::list_members(&state.pool, roda_id).await {
@@ -324,6 +332,9 @@ async fn delete_roda(
         Ok(id) => id,
         Err(resp) => return *resp,
     };
+    if let Err(resp) = require_member(&state.pool, roda_id, user.user_id).await {
+        return *resp;
+    }
 
     match rodas::delete_roda(&state.pool, roda_id, user.user_id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -340,19 +351,8 @@ async fn leave_roda(
         Ok(id) => id,
         Err(resp) => return *resp,
     };
-
-    match roda_is_alive(&state.pool, roda_id).await {
-        Ok(true) => {}
-        Ok(false) => return error(StatusCode::NOT_FOUND, "não encontrado"),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
-    }
-
-    let role = match rodas::get_member_role(&state.pool, roda_id, user.user_id).await {
-        Ok(role) => role,
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
-    };
-    if role.is_none() {
-        return error(StatusCode::FORBIDDEN, "proibido");
+    if let Err(resp) = require_member(&state.pool, roda_id, user.user_id).await {
+        return *resp;
     }
 
     match rodas::leave_roda(&state.pool, roda_id, user.user_id).await {
@@ -379,6 +379,9 @@ async fn create_invite_link(
         Ok(id) => id,
         Err(resp) => return *resp,
     };
+    if let Err(resp) = require_member(&state.pool, roda_id, user.user_id).await {
+        return *resp;
+    }
 
     match rodas::create_invite_link(&state.pool, roda_id, user.user_id, DEFAULT_INVITE_TTL, None)
         .await
@@ -492,6 +495,10 @@ async fn invite_user(
         Ok(body) => body,
         Err(rejection) => return error(rejection.status(), rejection.body_text()),
     };
+    let username = req.username.trim();
+    if let Err(resp) = require_member(&state.pool, roda_id, user.user_id).await {
+        return *resp;
+    }
 
     let key = client_key(
         &headers,
@@ -505,7 +512,7 @@ async fn invite_user(
         );
     }
 
-    match rodas::invite_user(&state.pool, roda_id, user.user_id, &req.username).await {
+    match rodas::invite_user(&state.pool, roda_id, user.user_id, username).await {
         Ok(invitation) => {
             (StatusCode::CREATED, Json(InvitationDto::from(invitation))).into_response()
         }
