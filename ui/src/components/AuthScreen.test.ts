@@ -77,4 +77,29 @@ describe('AuthScreen', () => {
     const alerta = await screen.findByRole('alert');
     expect(alerta).toHaveTextContent('E-mail ou senha incorretos.');
   });
+
+  it('fechar_limpa_codigo_senha_e_token', async () => {
+    let resolve!: (response:Response)=>void;
+    const fetcher = vi.fn<typeof fetch>(()=>new Promise<Response>((done)=>{resolve=done;}));
+    const auth = new AuthStore('wss://contas.teste',fetcher);
+    render(AuthScreen,{auth});
+    await fireEvent.click(screen.getByRole('button',{name:'criar uma conta'}));
+    await fireEvent.input(screen.getByLabelText('Nome de usuário'),{target:{value:'ana'}});
+    await fireEvent.input(screen.getByLabelText('E-mail'),{target:{value:'ana@example.test'}});
+    await fireEvent.input(screen.getByLabelText('Senha'),{target:{value:'goodpass1'}});
+    await fireEvent.click(screen.getByRole('button',{name:'Criar conta'}));
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    await fireEvent.click(screen.getByRole('button',{name:'Fechar'}));
+    expect(screen.getByLabelText('Senha')).toHaveValue('');
+    await fireEvent.input(screen.getByLabelText('Senha'),{target:{value:'new-password'}});
+    resolve(jsonRes({
+      status:'verification_required',verificationId:'pending-1',verificationToken:'private-proof',generation:1,
+      codeLength:6,expiresAt:new Date(Date.now()+600_000).toISOString(),
+      resendAvailableAt:new Date(Date.now()+60_000).toISOString(),delivery:'sent',
+    },202));
+    await waitFor(()=>expect(auth.busy).toBe(false));
+    expect(auth.pendingRegistration).toBeNull();
+    expect(screen.getByLabelText('Senha')).toHaveValue('new-password');
+    expect(localStorage.getItem('sheeshcord:conta')).toBeNull();
+  });
 });

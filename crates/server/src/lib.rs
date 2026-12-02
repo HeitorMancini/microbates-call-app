@@ -4,6 +4,8 @@
 pub mod auth_routes;
 pub mod avatar;
 pub mod config;
+pub mod email;
+pub mod email_verification_routes;
 pub mod hub;
 pub mod jwt;
 pub mod limiter;
@@ -21,6 +23,7 @@ use std::sync::Arc;
 use axum::extract::{MatchedPath, Request};
 use axum::routing::get;
 use axum::Router;
+use chat_store::email_verification::VerificationKey;
 use chat_store::keyring::Keyring;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -34,6 +37,8 @@ pub use limiter::{Limiter, Rule};
 pub struct AppState {
     pub pool: PgPool,
     pub keyring: Keyring,
+    pub verification_key: VerificationKey,
+    pub email_sender: Arc<dyn email::VerificationEmailSender>,
     pub config: Config,
     pub hub: Hub,
     pub limiter: Limiter,
@@ -67,6 +72,7 @@ pub fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .merge(auth_routes::router())
+        .merge(email_verification_routes::router())
         .merge(token_route::router())
         .merge(roda_routes::router())
         .merge(message_routes::router())

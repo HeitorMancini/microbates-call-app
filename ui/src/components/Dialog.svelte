@@ -26,8 +26,9 @@
   aria-labelledby="{id}-titulo"
   onclose={() => (open = false)}
   onclick={(e) => {
-    // Clique no fundo (fora do conteúdo) fecha.
-    if (e.target === dialog) open = false;
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) open = false;
   }}
 >
   <div class="topo">
@@ -37,11 +38,19 @@
     </button>
   </div>
   {#if open}
-    {@render children()}
+    <div class="dialogo-conteudo">
+      {@render children()}
+    </div>
   {/if}
 </dialog>
 
 <style>
+  .dialogo-conteudo {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
   .painel-dialogo.largo {
     width: min(720px, calc(100vw - 2rem));
   }

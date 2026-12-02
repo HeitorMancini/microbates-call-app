@@ -1,8 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { isTauri } from '@tauri-apps/api/core';
   import AuthScreen from './components/AuthScreen.svelte';
   import ConviteRecebido from './components/ConviteRecebido.svelte';
   import ControlesJanela from './components/ControlesJanela.svelte';
+  import CreditoMicrobates from './components/CreditoMicrobates.svelte';
   import FundoAscii from './components/FundoAscii.svelte';
   import HomeScreen from './components/HomeScreen.svelte';
   import LogoMicro from './components/LogoMicro.svelte';
@@ -10,10 +12,13 @@
   import type { AuthStore } from './lib/auth.svelte';
   import type { ChatStore } from './lib/chat.svelte';
   import { conviteDoHash } from './lib/convite';
-  import { animarPara, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_HOME, TAMANHO_SALA } from './lib/janela';
+  import { animarPara, configuracaoHome, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_SALA } from './lib/janela';
+  import { preferenciasInterface, type PreferenciasInterface } from './lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
   import type { RoomStore } from './lib/room.svelte';
   import type { Call, Roda } from './lib/types';
+  import { aplicarDestaque, destaqueDoPerfil } from './lib/tema';
+  import { estadoTransicao } from './lib/transicao-janela.svelte';
 
   let {
     auth,
@@ -21,10 +26,12 @@
     presence,
     store,
     chat,
-  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore; chat: ChatStore } = $props();
+    preferencias = preferenciasInterface,
+  }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore; chat: ChatStore; preferencias?: PreferenciasInterface } = $props();
 
   type FaseSala = 'entrada' | 'abrindo' | 'sala' | 'fechando';
   const DISSOLVER_MS = 380;
+  const nativa = isTauri();
 
   let faseSala = $state<FaseSala>('entrada');
   let rodada = 0;
@@ -40,6 +47,11 @@
   let conviteCodigo = $state<string | null>(null);
 
   const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  $effect(() => {
+    const usuario = auth.status === 'signedIn' ? auth.user : null;
+    aplicarDestaque(usuario ? destaqueDoPerfil(usuario.username, usuario.accentColor) : null);
+  });
 
   $effect(() => {
     void store.start();
@@ -109,16 +121,19 @@
     untrack(() => coreografar(d));
   });
 
-  const tamanhoFora = () =>
-    auth.status === 'signedIn'
-      ? animarPara(TAMANHO_HOME, { minimo: MINIMO_SALA, redimensionavel: true })
-      : animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
+  function tamanhoFora(modo = preferencias.modo) {
+    if (auth.status !== 'signedIn') return animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
+    const { alvo, opcoes } = configuracaoHome(modo);
+    return animarPara(alvo, opcoes);
+  }
 
   // Entrar/sair da conta fora da call troca a janela entre o card de entrada e a home.
   $effect(() => {
     const status = auth.status;
+    const modo = preferencias.modo;
+    const fase = faseSala;
     untrack(() => {
-      if (faseSala === 'entrada' && status !== 'checking') void tamanhoFora();
+      if (fase === 'entrada' && status !== 'checking') void tamanhoFora(modo);
     });
   });
 
@@ -170,14 +185,17 @@
   <p class="modo-teste">Modo de demonstração: participantes e imagens simulados.</p>
 {/if}
 
-<FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} />
-{#if store.backend.kind !== 'web'}
-  <ControlesJanela maximizar={naSala || auth.status === 'signedIn'} />
+<div class="camada-fundo" style:opacity={auth.status === 'signedIn' && !naSala && !conviteCodigo ? 0.42 : 1}>
+  <FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} redimensionando={estadoTransicao.ativa} />
+</div>
+{#if store.backend.kind !== 'web' && (naSala || auth.status !== 'signedIn' || conviteCodigo)}
+  <ControlesJanela maximizar={naSala || (auth.status === 'signedIn' && preferencias.modo === 'expandida')} />
 {/if}
 
 {#if naSala}
   <div class="tela sala" class:fechando={faseSala === 'fechando'}>
-    <RoomScreen {store} {auth} {rodas} {chat} onrodas={() => (naHome = true)} />
+    <RoomScreen {store} {auth} {rodas} {chat} {preferencias} onrodas={() => (naHome = true)} />
+    <CreditoMicrobates />
   </div>
 {:else if auth.status === 'checking'}
   <div class="tela">
@@ -186,6 +204,7 @@
       <LogoMicro tamanho={90} />
       <p role="status">{auth.error ?? 'Carregando…'}</p>
     </main>
+    <CreditoMicrobates />
   </div>
 {:else if auth.status === 'signedOut'}
   <div class="tela">
@@ -194,28 +213,60 @@
 {:else if conviteCodigo}
   <div class="tela">
     <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
+    <CreditoMicrobates />
   </div>
 {:else}
-  <div class="tela">
+  <div class="tela area-interface">
+    <div class="janela-home" class:compacta={preferencias.modo === 'compacta'} class:nativa>
+    {#if store.backend.kind !== 'web'}
+      <ControlesJanela ancorado maximizar={preferencias.modo === 'expandida'} />
+    {/if}
     <HomeScreen
       {auth}
       {rodas}
       {presence}
       {store}
       {chat}
+      {preferencias}
       bind:aviso
       onentrar={(roda, call) => void entrarNaCall(roda, call)}
       onvoltar={() => (naHome = false)}
     />
+    <CreditoMicrobates />
+    </div>
   </div>
 {/if}
 
 <style>
+  .camada-fundo { position: fixed; inset: 0; pointer-events: none; }
+
   .tela {
     position: relative;
     z-index: 1;
     height: 100%;
   }
+
+  .area-interface { display: grid; place-items: center; }
+  .janela-home {
+    position: relative;
+    container-type: inline-size;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    border-radius: 0;
+    transition: width 420ms var(--ease-saida), height 420ms var(--ease-saida), border-radius 420ms var(--ease-saida);
+  }
+  .janela-home.compacta {
+    width: min(400px, calc(100% - 24px));
+    height: min(700px, calc(100% - 24px));
+    overflow: hidden;
+    border-color: #ffffff17;
+    border-radius: var(--radius-painel);
+    background: rgb(11 11 13 / 0.72);
+  }
+  .janela-home.compacta.nativa { width: 100%; height: 100%; border-radius: 8px; }
 
   .sala {
     animation: abrir 420ms var(--ease-saida);

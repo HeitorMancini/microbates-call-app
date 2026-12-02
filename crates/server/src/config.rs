@@ -31,6 +31,8 @@ pub enum ConfigError {
 pub struct Config {
     pub database_url: String,
     pub jwt_secret: String,
+    pub resend_api_key: String,
+    pub resend_from: String,
     pub livekit_api_key: String,
     pub livekit_api_secret: String,
     pub livekit_url: String,
@@ -63,6 +65,8 @@ impl std::fmt::Debug for Config {
         f.debug_struct("Config")
             .field("database_url", &"<redacted>")
             .field("jwt_secret", &"<redacted>")
+            .field("resend_api_key", &"<redacted>")
+            .field("resend_from", &self.resend_from)
             .field("livekit_api_key", &self.livekit_api_key)
             .field("livekit_api_secret", &"<redacted>")
             .field("livekit_url", &self.livekit_url)
@@ -162,9 +166,22 @@ impl Config {
             None => DEFAULT_WS_SESSION_POLL_INTERVAL,
         };
 
+        let resend_api_key = get("RESEND_API_KEY").ok_or(ConfigError::Missing("RESEND_API_KEY"))?;
+        let resend_from = lookup("RESEND_FROM")
+            .unwrap_or_else(|| "Microbates <no-reply@microbates.com>".to_owned());
+        if resend_from.trim().is_empty() || resend_from.contains('\r') || resend_from.contains('\n')
+        {
+            return Err(ConfigError::Invalid {
+                name: "RESEND_FROM",
+                reason: "must be nonempty and contain no line breaks".to_owned(),
+            });
+        }
+
         Ok(Self {
             database_url,
             jwt_secret,
+            resend_api_key,
+            resend_from,
             livekit_api_key,
             livekit_api_secret,
             livekit_url,
@@ -191,6 +208,7 @@ mod tests {
         map.insert("LIVEKIT_API_KEY", "k");
         map.insert("LIVEKIT_API_SECRET", "s");
         map.insert("LIVEKIT_URL", "wss://lk.example.com");
+        map.insert("RESEND_API_KEY", "re_test_not_a_secret");
         map
     }
 
@@ -340,5 +358,40 @@ mod tests {
         let debug_output = format!("{cfg:?}");
         assert!(!debug_output.contains("postgres://localhost/test"));
         assert!(!debug_output.contains("01234567890123456789012345678901"));
+        assert!(!debug_output.contains("re_test_not_a_secret"));
+    }
+
+    #[test]
+    fn email_provider_requires_nonempty_key_and_defaults_sender() {
+        for value in [None, Some(""), Some("   ")] {
+            let mut vars = base_vars();
+            vars.remove("RESEND_API_KEY");
+            if let Some(value) = value {
+                vars.insert("RESEND_API_KEY", value);
+            }
+            assert_eq!(
+                Config::from_lookup(lookup(vars)).unwrap_err(),
+                ConfigError::Missing("RESEND_API_KEY")
+            );
+        }
+        let config = Config::from_lookup(lookup(base_vars())).unwrap();
+        assert_eq!(config.resend_from, "Microbates <no-reply@microbates.com>");
+    }
+
+    #[test]
+    fn email_sender_rejects_empty_or_header_injection_without_echoing_input() {
+        for value in ["", " ", "sender@example.test\r\nBcc: target@example.test"] {
+            let mut vars = base_vars();
+            vars.insert("RESEND_FROM", value);
+            let error = Config::from_lookup(lookup(vars)).unwrap_err();
+            assert!(matches!(
+                error,
+                ConfigError::Invalid {
+                    name: "RESEND_FROM",
+                    ..
+                }
+            ));
+            assert!(!format!("{error:?}").contains("target@example.test"));
+        }
     }
 }

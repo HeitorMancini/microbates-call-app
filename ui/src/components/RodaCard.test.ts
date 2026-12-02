@@ -23,7 +23,7 @@ describe('RodaCard', () => {
   it('com uma call, clicar entra direto e Enter também', async () => {
     const p = montar();
     const user = userEvent.setup();
-    const cartao = screen.getByRole('button', { name: /Roda Teste/ });
+    const cartao = screen.getByRole('button', { name: /^Roda Teste/ });
     await user.click(cartao);
     expect(p.ontrar).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
     cartao.focus();
@@ -37,7 +37,7 @@ describe('RodaCard', () => {
       presence: [criarPresenca('c1', [{ id: 'u-1', nome: 'Bia' }]), criarPresenca('c2', [])],
     });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /Roda Teste/ }));
+    await user.click(screen.getByRole('button', { name: /^Roda Teste/ }));
     expect(p.ontrar).not.toHaveBeenCalled();
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
@@ -45,8 +45,8 @@ describe('RodaCard', () => {
   it('olho e balão chamam seus handlers sem entrar nem abrir menu', async () => {
     const p = montar({ roda: criarRoda([criarCall('c1', 'Geral'), criarCall('c2', 'Jogos', 1)]) });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Espiar roda' }));
-    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda' }));
+    await user.click(screen.getByRole('button', { name: 'Espiar roda Roda Teste' }));
+    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda Roda Teste' }));
     expect(p.onespiar).toHaveBeenCalledTimes(1);
     expect(p.onchat).toHaveBeenCalledTimes(1);
     expect(p.ontrar).not.toHaveBeenCalled();
@@ -60,12 +60,27 @@ describe('RodaCard', () => {
 
   it('mostra "vazia" sem ninguém', () => {
     montar({ presence: [criarPresenca('c1', [])] });
-    expect(screen.getByText('vazia')).toBeInTheDocument();
+    expect(screen.getByText('Ninguém na call')).toBeInTheDocument();
   });
 
   it('mostra "indisponível" quando a presença falha', () => {
     montar({ unavailable: true, presence: undefined });
-    expect(screen.getByText('indisponível')).toBeInTheDocument();
+    expect(screen.getByText('Presença indisponível')).toBeInTheDocument();
+  });
+
+  it('distingue presença carregando de uma call vazia', () => {
+    montar({ presence: undefined });
+    expect(screen.getByText('Carregando presença…')).toBeInTheDocument();
+    expect(screen.queryByText('Ninguém na call')).toBeNull();
+  });
+
+  it('zero calls desabilita o principal sem bloquear espiar e chat', async () => {
+    const p = montar({ roda: criarRoda([]) });
+    const principal = screen.getByRole('button', { name: /^Roda Teste/ });
+    expect(principal).toBeDisabled();
+    await userEvent.setup().click(principal);
+    expect(p.ontrar).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Espiar roda Roda Teste' })).toBeEnabled();
   });
 
   it('photo_shown_outside_call: foto de quem está na call aparece no cartão', async () => {

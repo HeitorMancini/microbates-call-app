@@ -69,10 +69,41 @@ async fn register_then_login() {
     assert_eq!(registered.username, "alice");
     assert_eq!(registered.email, "alice@example.com");
 
+    assert!(matches!(
+        auth::login(&pool, &keyring, "alice@example.com", "hunter222").await,
+        Err(AuthError::InvalidCredentials)
+    ));
+    sqlx::query("UPDATE users SET email_verified_at=now() WHERE id=$1")
+        .bind(registered.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
     let logged_in = auth::login(&pool, &keyring, "  ALICE@example.com ", "hunter222")
         .await
         .expect("login should succeed");
     assert_eq!(logged_in.id, registered.id);
+}
+
+#[tokio::test]
+async fn legacy_account_can_login_without_fabricated_verification_date() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let ring = test_keyring();
+    let user = auth::register(&pool, &ring, "legacy", "legacy@example.com", "goodpass1")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET email_verification_required=false WHERE id=$1")
+        .bind(user.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let logged_in = auth::login(&pool, &ring, "legacy@example.com", "goodpass1")
+        .await
+        .unwrap();
+    assert!(logged_in.email_verified_at.is_none());
+    assert!(!logged_in.email_verification_required);
 }
 
 #[tokio::test]
@@ -85,6 +116,10 @@ async fn login_wrong_password_and_unknown_email_same_error() {
     auth::register(&pool, &keyring, "bob", "bob@example.com", "correct-horse")
         .await
         .expect("register should succeed");
+    sqlx::query("UPDATE users SET email_verified_at=now() WHERE username='bob'")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let wrong_password = auth::login(&pool, &keyring, "bob@example.com", "totally-wrong")
         .await
@@ -136,7 +171,7 @@ async fn suspended_user_cannot_login() {
         .await
         .expect("register should succeed");
 
-    sqlx::query("UPDATE users SET status = 'suspended' WHERE id = $1")
+    sqlx::query("UPDATE users SET status = 'suspended', email_verified_at=now() WHERE id = $1")
         .bind(user.id)
         .execute(&pool)
         .await
@@ -189,6 +224,10 @@ async fn oauth_only_user_cannot_password_login() {
     )
     .await
     .expect("create_user should succeed");
+    sqlx::query("UPDATE users SET email_verified_at=now() WHERE username='erin'")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let err = auth::login(&pool, &keyring, "erin@example.com", "whatever1")
         .await

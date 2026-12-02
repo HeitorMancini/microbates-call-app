@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { createMockBackend } from './lib/mock';
@@ -6,6 +7,14 @@ import { PresenceStore, RodaStore } from './lib/rodas.svelte';
 import { RoomStore } from './lib/room.svelte';
 import type { RodaEvent } from './lib/types';
 import { criarAuth, criarCall, criarChat, criarRoda } from './test/fabrica';
+import { PreferenciasInterface } from './lib/preferencias-interface.svelte';
+import { animarPara } from './lib/janela';
+
+vi.mock('./lib/janela', async (original) => ({
+  ...await original<typeof import('./lib/janela')>(),
+  animarPara: vi.fn(async () => {}),
+}));
+vi.mock('svelte/motion', () => ({ prefersReducedMotion: { current: true } }));
 
 class ResizeObserverFalso {
   observe() {}
@@ -14,7 +23,7 @@ class ResizeObserverFalso {
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverFalso);
 
-async function montar(entrar = true) {
+async function montar(entrar = true, preferencias = new PreferenciasInterface(null)) {
   const auth = criarAuth();
   vi.spyOn(auth, 'restore').mockResolvedValue();
   const rodas = new RodaStore('wss://contas.teste', () => Promise.resolve('tok'), { fetchImpl: vi.fn() });
@@ -32,12 +41,79 @@ async function montar(entrar = true) {
     Promise.resolve('tok'),
   );
   const chat = criarChat(rodas);
-  render(App, { auth, rodas, presence, store, chat });
+  render(App, { auth, rodas, presence, store, chat, preferencias });
   if (entrar) await store.join(roda, roda.calls[0], 'ws://h');
-  return { rodas, store, roda };
+  return { auth, rodas, store, roda, preferencias };
 }
 
 describe('App', () => {
+  it('mantém uma assinatura ao trocar entre carregamento, entrada, home e call', async () => {
+    const h = await montar(false);
+    const conferir = () => expect(screen.getAllByText('desenvolvido por Microbates "Company"')).toHaveLength(1);
+    conferir();
+    h.auth.status = 'checking';
+    await tick();
+    conferir();
+    h.auth.status = 'signedOut';
+    await tick();
+    conferir();
+    h.auth.status = 'signedIn';
+    await tick();
+    await h.store.join(h.roda, h.roda.calls[0], 'ws://h');
+    await screen.findByRole('heading', { level: 1, name: 'Geral' });
+    conferir();
+  });
+
+  it('home reage ao formato e logout restaura entrada sem maximizar', async () => {
+    const h = await montar(false);
+    expect(screen.getByRole('button', { name: 'Maximizar' })).toBeInTheDocument();
+    h.preferencias.setModo('compacta');
+    await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+    ));
+    expect(screen.queryByRole('button', { name: 'Maximizar' })).toBeNull();
+    const conta = h.auth.user;
+    await h.auth.signOut();
+    await screen.findByRole('button', { name: 'Entrar' });
+    expect(animarPara).toHaveBeenLastCalledWith(
+      { width: 400, height: 700 }, { minimo: null, redimensionavel: false },
+    );
+    expect(screen.queryByRole('button', { name: 'Maximizar' })).toBeNull();
+    h.auth.user = conta;
+    h.auth.status = 'signedIn';
+    await screen.findByRole('heading', { name: 'Suas rodas' });
+    expect(animarPara).toHaveBeenLastCalledWith(
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+    );
+  });
+
+  it('modo escolhido na call só redimensiona a home ao voltar', async () => {
+    const h = await montar();
+    await screen.findByRole('heading', { level: 1, name: 'Geral' });
+    const sair = vi.spyOn(h.store, 'leave');
+    vi.mocked(animarPara).mockClear();
+    h.preferencias.setModo('compacta');
+    await tick();
+    expect(animarPara).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole('button', { name: 'Ver rodas (a call continua)' }));
+    await screen.findByRole('heading', { name: 'Suas rodas' });
+    expect(sair).not.toHaveBeenCalled();
+    expect(h.store.presente).toBe(true);
+    expect(animarPara).toHaveBeenLastCalledWith(
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+    );
+  });
+
+  it('modo alterado durante fechamento não fica obsoleto', async () => {
+    const h = await montar();
+    await screen.findByRole('heading', { level: 1, name: 'Geral' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Ver rodas (a call continua)' }));
+    h.preferencias.setModo('compacta');
+    await screen.findByRole('heading', { name: 'Suas rodas' });
+    await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
+      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+    ));
+  });
   it('RodaDeleted_returns_to_home_with_notice', async () => {
     const { rodas, store } = await montar();
     expect(await screen.findByRole('heading', { level: 1, name: 'Geral' })).toBeInTheDocument();
@@ -64,7 +140,7 @@ describe('App', () => {
     rodas.rodas = [criarRoda([criarCall('c1', 'Geral')])];
     let liberar: (ok: boolean) => void = () => {};
     const join = vi.spyOn(store, 'join').mockReturnValue(new Promise<boolean>((r) => (liberar = r)));
-    const cartao = await screen.findByRole('button', { name: /Roda Teste/ });
+    const cartao = await screen.findByRole('button', { name: /^Roda Teste/ });
     await fireEvent.click(cartao);
     await fireEvent.click(cartao);
     expect(join).toHaveBeenCalledTimes(1);

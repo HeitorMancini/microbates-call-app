@@ -90,16 +90,8 @@ fn username_is_valid(username: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-/// Registers a new account: validates `username` (3-32 chars, `[A-Za-z0-9_.-]`),
-/// `password` (>= 8 chars), and `email` (must contain `@`); hashes the password; and
-/// inserts the user, mapping duplicate username/email to their own typed errors.
-pub async fn register(
-    pool: &PgPool,
-    keyring: &Keyring,
-    username: &str,
-    email: &str,
-    password: &str,
-) -> Result<User, AuthError> {
+/// Validates registration input without hashing or writing an account.
+pub fn validate_registration(username: &str, email: &str, password: &str) -> Result<(), AuthError> {
     if !username_is_valid(username) {
         return Err(AuthError::Invalid(
             "o nome de usuário deve ter de 3 a 32 caracteres: letras, números, '_', '.' ou '-'"
@@ -115,6 +107,18 @@ pub async fn register(
         return Err(AuthError::Invalid("o e-mail deve conter '@'".to_string()));
     }
 
+    Ok(())
+}
+
+/// Creates a low-level account; mandatory email proof still gates session eligibility.
+pub async fn register(
+    pool: &PgPool,
+    keyring: &Keyring,
+    username: &str,
+    email: &str,
+    password: &str,
+) -> Result<User, AuthError> {
+    validate_registration(username, email, password)?;
     let owned = password.to_owned();
     let password_hash = tokio::task::spawn_blocking(move || hash_password(&owned))
         .await
@@ -138,7 +142,7 @@ pub async fn register(
 }
 
 /// Logs a user in by email + password. Returns `InvalidCredentials` for an unknown email,
-/// a non-`active` account (suspended/banned/deleted), an OAuth-only account (no
+/// an ineligible account (inactive or missing required email proof), an OAuth-only account (no
 /// `password_hash`), or a wrong password -- all indistinguishably, so the caller cannot
 /// learn which of those applies to a given email.
 pub async fn login(
@@ -151,7 +155,10 @@ pub async fn login(
 
     let real_hash: Option<String> = found
         .as_ref()
-        .filter(|user| user.status == "active")
+        .filter(|user| {
+            user.status == "active"
+                && (!user.email_verification_required || user.email_verified_at.is_some())
+        })
         .and_then(|user| user.password_hash.clone());
 
     let owned = password.to_owned();

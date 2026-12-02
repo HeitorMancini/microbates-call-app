@@ -1,4 +1,5 @@
 import { apiBase } from './servidor';
+import type { VerificationChallenge } from './email-verification';
 import { hasErrors, normalizeJoin, validateJoin } from './validation';
 import type {
   AccountUser,
@@ -335,8 +336,8 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function errorResponse(status: number, message: string): Response {
-  return json({ error: message }, status);
+function errorResponse(status: number, message: string, details: Record<string, unknown> = {}): Response {
+  return json({ error: message, ...details }, status);
 }
 
 /**
@@ -361,6 +362,29 @@ export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typ
   const accounts = new Map<string, MockAccount>([[demo.email, demo]]);
   const accountsById = new Map<string, MockAccount>([[demo.id, demo]]);
   const sessions = new Map<string, MockSession>();
+  const pending = new Map<string, {
+    challenge: VerificationChallenge; account: MockAccount; createdAt: number; failures: number; consumed: boolean;
+  }>();
+  const emailBudgets = new Map<string, { startedAt: number; count: number; nextAt: number }>();
+
+  function reserveEmail(email: string): Response | null {
+    const now = Date.now();
+    let budget = emailBudgets.get(email);
+    if (!budget || now >= budget.startedAt + 3_600_000) {
+      budget = { startedAt:now,count:0,nextAt:now };
+      emailBudgets.set(email,budget);
+    }
+    const until = budget.count >= 5 ? budget.startedAt + 3_600_000 : budget.nextAt;
+    if (now < until) {
+      const seconds = Math.ceil((until-now)/1000);
+      const response = errorResponse(429,'Aguarde para reenviar.',{code:'verification_rate_limited',retryAfterSeconds:seconds});
+      response.headers.set('retry-after',String(seconds));
+      return response;
+    }
+    budget.count += 1;
+    budget.nextAt = now + 60_000;
+    return null;
+  }
 
   const demoCall: Call = { id: randomId('call'), rodaId: '', name: 'Geral', position: 0 };
   const demoRoda: Roda = {
@@ -437,26 +461,78 @@ export function createMockServerApi(serverUrl: string = DEFAULT_SERVER_URL): typ
     const method = req.method.toUpperCase();
 
     if (path === '/auth/register' && method === 'POST') {
-      const b = await body<{ username: string; email: string; password: string }>(req);
-      if (accounts.has(b.email)) return errorResponse(409, 'Este e-mail já está em uso.');
+      const b = await body<{ username: string; email: string; password: string; verificationFlow?: string }>(req);
+      if (b.verificationFlow !== 'email-code-v1') return errorResponse(400,'Atualize o aplicativo para criar uma conta.',{code:'client_upgrade_required'});
+      const email = b.email?.trim().toLowerCase();
+      if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(b.username) || !email?.includes('@') || !b.password || b.password.length<8) {
+        return errorResponse(400,'Dados de cadastro invalidos.',{code:'registration_invalid'});
+      }
+      if (accounts.has(email)) return errorResponse(409, 'Este e-mail já está em uso.',{code:'email_in_use'});
+      if ([...accounts.values()].some((account)=>account.username.toLowerCase()===b.username.toLowerCase())) {
+        return errorResponse(409,'Nome de usuario ja em uso.',{code:'username_in_use'});
+      }
+      const limited = reserveEmail(email);
+      if (limited) return limited;
       const account: MockAccount = {
         id: randomId('user'),
         username: b.username,
-        email: b.email,
+        email,
         password: b.password,
         displayName: b.username,
         accentColor: null,
         hasAvatar: false,
       };
-      accounts.set(account.email, account);
-      accountsById.set(account.id, account);
-      memberships.set(account.id, new Set());
-      return json({ ...startSession(account), user: userOf(account) });
+      const challenge: VerificationChallenge = {
+        status:'verification_required',verificationId:randomId('pending'),verificationToken:randomId('proof'),
+        generation:1,codeLength:6,expiresAt:new Date(Date.now()+600_000).toISOString(),
+        resendAvailableAt:new Date(Date.now()+60_000).toISOString(),delivery:'sent',
+      };
+      pending.set(challenge.verificationId,{challenge,account,createdAt:Date.now(),failures:0,consumed:false});
+      return json(challenge,202);
+    }
+
+    if ((path === '/auth/email-verification/verify' || path === '/auth/email-verification/resend') && method === 'POST') {
+      const b = await body<{verificationId:string;verificationToken:string;generation:number;code?:string}>(req);
+      const row = pending.get(b.verificationId);
+      const fail = (status: number,code: string) => errorResponse(status,'Verificacao recusada.',{code});
+      if (!row || row.challenge.verificationToken !== b.verificationToken) return fail(400,'verification_invalid');
+      if (Date.now() >= row.createdAt + 86_400_000) return fail(410,'registration_expired');
+      if (row.consumed) return fail(409,'verification_consumed');
+      if (row.failures >= 5) return fail(410,'verification_locked');
+      if (b.generation !== row.challenge.generation) return errorResponse(409,'Use o codigo mais recente.',{
+        code:'verification_superseded',challenge:{...row.challenge,verificationToken:undefined,delivery:'unknown'},
+      });
+      if (path.endsWith('/resend')) {
+        const limited = reserveEmail(row.account.email);
+        if (limited) return limited;
+        row.challenge = {
+          ...row.challenge,generation:row.challenge.generation+1,
+          expiresAt:new Date(Math.min(Date.now()+600_000,row.createdAt+86_400_000)).toISOString(),
+          resendAvailableAt:new Date(Date.now()+60_000).toISOString(),
+        };
+        return json({...row.challenge,verificationToken:undefined},202);
+      }
+      if (Date.now() >= Date.parse(row.challenge.expiresAt)) return fail(410,'verification_expired');
+      if (!b.code || !/^[0-9]{6}$/.test(b.code)) return fail(400,'verification_invalid');
+      if (b.code !== String(122+row.challenge.generation).padStart(6,'0')) {
+        row.failures += 1;
+        return fail(row.failures>=5?410:400,row.failures>=5?'verification_locked':'verification_invalid');
+      }
+      if (accounts.has(row.account.email)) return fail(409,'email_in_use');
+      if ([...accounts.values()].some((account)=>account.username.toLowerCase()===row.account.username.toLowerCase())) {
+        return fail(409,'username_in_use');
+      }
+      const account = row.account;
+      accounts.set(account.email,account);
+      accountsById.set(account.id,account);
+      memberships.set(account.id,new Set());
+      row.consumed = true;
+      return json({...startSession(account),user:userOf(account)});
     }
 
     if (path === '/auth/login' && method === 'POST') {
       const b = await body<{ email: string; password: string }>(req);
-      const account = accounts.get(b.email);
+      const account = accounts.get(b.email.trim().toLowerCase());
       if (!account || account.password !== b.password) return errorResponse(401, 'E-mail ou senha incorretos.');
       return json({ ...startSession(account), user: userOf(account) });
     }

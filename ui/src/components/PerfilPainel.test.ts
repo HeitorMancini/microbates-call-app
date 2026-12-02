@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { criarAuth } from '../test/fabrica';
@@ -13,7 +13,7 @@ describe('PerfilPainel', () => {
     render(PerfilPainel, { auth });
     expect(screen.getByText('Ana')).toBeInTheDocument();
     expect(screen.getByTestId('avatar-blob')).toBeInTheDocument();
-    expect(screen.queryByText(/trocar foto|cor de destaque|configura/i)).toBeNull();
+    expect(screen.queryByText(/trocar foto|cor de destaque/i)).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Editar perfil' }));
     expect(screen.getByText(/trocar foto/i)).toBeInTheDocument();
@@ -44,6 +44,17 @@ describe('PerfilPainel', () => {
     render(PerfilPainel, { auth });
     const foto = await screen.findByTestId('avatar-foto');
     expect(foto).toHaveAttribute('src', 'blob:u-eu-eu-0');
+  });
+
+  it('nome longo, foto e username permanecem identidades distintas', async () => {
+    const auth = criarAuth({ displayName: 'Um nome de exibição longo sem mudar o identificador', hasAvatar: true });
+    render(PerfilPainel, { auth });
+    expect(await screen.findByTestId('avatar-foto')).toHaveAttribute('src', 'blob:u-eu-eu-0');
+    expect(screen.getByText(auth.user!.displayName)).toBeInTheDocument();
+    expect(screen.getByText('@ana')).toBeInTheDocument();
+    auth.user = { ...auth.user!, displayName: 'Outro nome' };
+    expect(await screen.findByText('Outro nome')).toBeInTheDocument();
+    expect(screen.getByText('@ana')).toBeInTheDocument();
   });
 });
 
@@ -95,17 +106,15 @@ describe('PerfilEditar (popover)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/1 a 64/);
   });
 
-  it('cor chama updateProfile com o hex e "Automática" envia null', async () => {
+  it('cor chama updateProfile com o hex e "Cor do blob" envia null', async () => {
     const auth = criarAuth({ accentColor: '#ffb547' });
     const salvar = vi.spyOn(auth, 'updateProfile').mockResolvedValue(true);
     const { user } = await abrir(auth);
-    const radios = screen.getAllByRole('radio');
-    expect(radios.map((r) => r.getAttribute('aria-label'))[0]).toBe('Automática');
-    expect(screen.getByRole('radio', { name: 'Âmbar' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('button', { name: 'Âmbar' })).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(screen.getByRole('radio', { name: 'Azul' }));
+    await user.click(screen.getByRole('button', { name: 'Azul' }));
     expect(salvar).toHaveBeenLastCalledWith({ accentColor: '#6fa8ff' });
-    await user.click(screen.getByRole('radio', { name: 'Automática' }));
+    await user.click(screen.getByRole('button', { name: 'Cor do blob' }));
     expect(salvar).toHaveBeenLastCalledWith({ accentColor: null });
   });
 
@@ -157,7 +166,7 @@ describe('PerfilEditar (popover)', () => {
     const auth = criarAuth();
     const sair = vi.spyOn(auth, 'signOut').mockResolvedValue();
     const { user, onconfiguracoes } = await abrir(auth);
-    await user.click(screen.getByRole('button', { name: 'Sair da conta' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Editar perfil' })).getByRole('button', { name: 'Sair da conta' }));
     expect(sair).toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: /configurações completas/i }));
     expect(onconfiguracoes).toHaveBeenCalled();

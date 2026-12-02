@@ -1,3 +1,4 @@
+use chat_store::email_verification::VerificationKey;
 use chat_store::keyring::Keyring;
 use server::{AppState, Config, Hub, Limiter};
 use sqlx::postgres::PgPoolOptions;
@@ -27,6 +28,31 @@ async fn main() {
             std::process::exit(2);
         }
     };
+
+    let verification_key = match VerificationKey::from_env() {
+        Ok(key) => key,
+        Err(e) => {
+            tracing::error!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let email_client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+    {
+        Ok(client) => client,
+        Err(e) => {
+            tracing::error!("failed to initialize email client: {e}");
+            std::process::exit(2);
+        }
+    };
+    let email_sender = std::sync::Arc::new(server::email::ResendEmailSender::new(
+        email_client,
+        config.resend_api_key.clone(),
+        config.resend_from.clone(),
+    ));
 
     let pool = match PgPoolOptions::new()
         .max_connections(10)
@@ -70,9 +96,28 @@ async fn main() {
         ),
     ));
 
+    let cleanup_pool = pool.clone();
+    let (cleanup_cancel, mut cleanup_cancelled) = tokio::sync::oneshot::channel::<()>();
+    let cleanup = tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(std::time::Duration::from_secs(10 * 60));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = &mut cleanup_cancelled => break,
+                _ = ticks.tick() => {
+                    if chat_store::email_verification::cleanup_expired(&cleanup_pool, time::OffsetDateTime::now_utc()).await.is_err() {
+                        tracing::warn!("email verification cleanup failed");
+                    }
+                }
+            }
+        }
+    });
+
     let state = AppState {
         pool,
         keyring,
+        verification_key,
+        email_sender,
         config,
         hub: Hub::default(),
         limiter: Limiter::new(),
@@ -80,7 +125,7 @@ async fn main() {
         presence,
     };
 
-    let shutdown = async {
+    let shutdown = async move {
         let ctrl_c = async {
             let _ = tokio::signal::ctrl_c().await;
         };
@@ -99,8 +144,12 @@ async fn main() {
             () = term => {},
         }
         tracing::info!("shutting down");
+        let _ = cleanup_cancel.send(());
     };
-    if let Err(e) = server::serve(listener, state, shutdown).await {
+    let result = server::serve(listener, state, shutdown).await;
+    cleanup.abort();
+    let _ = cleanup.await;
+    if let Err(e) = result {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }

@@ -1,6 +1,22 @@
 import { blobatar } from 'blobatar';
 import { describe, expect, it } from 'vitest';
-import { corDoBlob, destaqueDe, tom } from './cor';
+import { contrasteEntre, corDoBlob, destaqueDe, destaqueExato, tom } from './cor';
+
+describe('destaqueExato', () => {
+  it('mantém o RGB manual e escolhe texto com contraste real', () => {
+    expect(destaqueExato('#6fa8ff').cor).toBe('#6FA8FF');
+    expect(destaqueExato('#000000').texto).toBe('#ffffff');
+    expect(destaqueExato('#ffffff').texto).toBe('#0b0b0c');
+    expect(destaqueExato('#777777').texto).toBe('#000000');
+    for (const hex of ['#000000', '#ffffff', '#777777', '#ff5c8a', '#6fa8ff']) {
+      const d = destaqueExato(hex);
+      expect(contrasteEntre(d.cor, d.texto)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+  it.each(['red', '#fff', '#ZZ0000'])('rejeita hex inválido %s', (hex) => {
+    expect(() => destaqueExato(hex)).toThrow(TypeError);
+  });
+});
 
 describe('destaqueDe', () => {
   it.each([

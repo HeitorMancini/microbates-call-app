@@ -65,13 +65,6 @@ pub(crate) fn client_key(
 }
 
 #[derive(Debug, Deserialize)]
-struct RegisterRequest {
-    username: String,
-    email: String,
-    password: String,
-}
-
-#[derive(Debug, Deserialize)]
 struct LoginRequest {
     email: String,
     password: String,
@@ -95,99 +88,47 @@ struct UserSummary {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AuthResponse {
+pub(crate) struct AuthResponse {
     access_token: String,
     refresh_token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     user: Option<UserSummary>,
 }
 
-/// Issues a session + access token pair for `user_id`/`username`/`display_name` and maps
-/// any downstream error to a `500`.
+/// Issues tokens, mapping an eligibility race to a generic 401 and other errors to 500.
 async fn issue_tokens(
     state: &AppState,
-    user_id: Uuid,
-    username: &str,
-    display_name: &str,
+    user: &chat_store::repo::users::User,
 ) -> Result<AuthResponse, Box<Response>> {
-    let session = sessions::create_session(&state.pool, user_id, None, None)
+    let session = sessions::create_session(&state.pool, user.id, None, None)
         .await
-        .map_err(|_| Box::new(error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno")))?;
-    let access_token = crate::jwt::issue(&state.config.jwt_secret, user_id, session.session_id)
+        .map_err(|err| {
+            Box::new(match err {
+                chat_store::repo::RepoError::Forbidden => {
+                    error(StatusCode::UNAUTHORIZED, INVALID_CREDENTIALS_MESSAGE)
+                }
+                _ => error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
+            })
+        })?;
+    response_for_session(state, user, session)
+}
+
+pub(crate) fn response_for_session(
+    state: &AppState,
+    user: &chat_store::repo::users::User,
+    session: sessions::NewSession,
+) -> Result<AuthResponse, Box<Response>> {
+    let access_token = crate::jwt::issue(&state.config.jwt_secret, user.id, session.session_id)
         .map_err(|_| Box::new(error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno")))?;
     Ok(AuthResponse {
         access_token,
         refresh_token: session.refresh_token,
         user: Some(UserSummary {
-            id: user_id,
-            username: username.to_owned(),
-            display_name: display_name.to_owned(),
+            id: user.id,
+            username: user.username.to_owned(),
+            display_name: user.username.to_owned(),
         }),
     })
-}
-
-async fn register(
-    State(state): State<Arc<AppState>>,
-    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: HeaderMap,
-    body: Result<Json<RegisterRequest>, JsonRejection>,
-) -> Response {
-    let key = client_key(
-        &headers,
-        peer.map(|Extension(ConnectInfo(addr))| addr),
-        state.config.trust_forwarded_for,
-    );
-
-    if !state.limiter.check(&key, Rule::RegisterAttempt) {
-        return error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "muitas tentativas, tente novamente mais tarde",
-        );
-    }
-
-    if state.limiter.is_blocked(&key, Rule::LoginOrRegisterFailure) {
-        return error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "muitas tentativas, tente novamente mais tarde",
-        );
-    }
-
-    let Json(req) = match body {
-        Ok(body) => body,
-        Err(rejection) => return error(rejection.status(), rejection.body_text()),
-    };
-
-    match auth::register(
-        &state.pool,
-        &state.keyring,
-        &req.username,
-        &req.email,
-        &req.password,
-    )
-    .await
-    {
-        Ok(user) => match issue_tokens(&state, user.id, &user.username, &user.username).await {
-            Ok(response) => Json(response).into_response(),
-            Err(resp) => *resp,
-        },
-        Err(err) => {
-            let failed_within_limit = state.limiter.check(&key, Rule::LoginOrRegisterFailure);
-            if !failed_within_limit {
-                return error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "muitas tentativas, tente novamente mais tarde",
-                );
-            }
-            match err {
-                AuthError::Invalid(message) => error(StatusCode::BAD_REQUEST, message),
-                AuthError::DuplicateEmail => error(StatusCode::CONFLICT, "e-mail já em uso"),
-                AuthError::DuplicateUsername => {
-                    error(StatusCode::CONFLICT, "nome de usuário já em uso")
-                }
-                _ => error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
-            }
-        }
-    }
 }
 
 async fn login(
@@ -215,7 +156,7 @@ async fn login(
     };
 
     match auth::login(&state.pool, &state.keyring, &req.email, &req.password).await {
-        Ok(user) => match issue_tokens(&state, user.id, &user.username, &user.username).await {
+        Ok(user) => match issue_tokens(&state, &user).await {
             Ok(response) => Json(response).into_response(),
             Err(resp) => *resp,
         },
@@ -381,7 +322,6 @@ const AUTH_BODY_LIMIT_BYTES: usize = 16 * 1024;
 
 pub fn router() -> Router<Arc<AppState>> {
     let body_limited = Router::new()
-        .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
         .layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT_BYTES));

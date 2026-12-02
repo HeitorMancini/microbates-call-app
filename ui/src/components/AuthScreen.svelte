@@ -14,9 +14,11 @@
   import { aplicarDestaque } from '../lib/tema';
   import { hasErrors, validateLogin, validateRegister } from '../lib/validation';
   import BotaoEntrar from './BotaoEntrar.svelte';
+  import CreditoMicrobates from './CreditoMicrobates.svelte';
   import Icon from './Icon.svelte';
   import LogoMicro from './LogoMicro.svelte';
   import RodaPrevia from './RodaPrevia.svelte';
+  import VerificarEmail from './VerificarEmail.svelte';
 
   const ESPERA_MS = 500;
   const DESTAQUE_LOGIN: Destaque = {
@@ -40,6 +42,7 @@
   let campoEmail: HTMLInputElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alturaLogo = $state(112);
+  let formVersion = 0;
 
   function gerar(nome: string): { svg: string; name: string; destaque: Destaque } | null {
     const limpo = nome.trim();
@@ -67,6 +70,8 @@
   }
 
   function alternarModo() {
+    formVersion += 1;
+    auth.cancelRegistration();
     modo = modo === 'login' ? 'register' : 'login';
     erros = {};
     auth.error = null;
@@ -83,7 +88,9 @@
         (v.username ? campoUsername : campoEmail)?.focus();
         return;
       }
+      const version = ++formVersion;
       await auth.signUp(username.trim(), email.trim(), password);
+      if (version === formVersion) password = '';
     } else {
       const v = validateLogin({ email, password });
       erros = v;
@@ -111,7 +118,7 @@
       </span>
     </h1>
 
-    <div class="apresentacao">
+    <div class="apresentacao" class:cadastro={modo === 'register'}>
       {#if modo === 'login'}
         <div class="recepcao" transition:fade={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
           <p class="boas-vindas">Boas-vindas!<br />Seus amigos te esperam!</p>
@@ -236,6 +243,13 @@
       </div>
     </div>
   </form>
+  <VerificarEmail {auth} onvoltar={(destination)=>{
+    formVersion += 1;
+    password = '';
+    erros = {};
+    modo = destination;
+  }} />
+  <CreditoMicrobates />
 </main>
 
 <style>
@@ -287,6 +301,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     overflow: hidden;
     transition:
       opacity 300ms ease,
@@ -331,10 +346,14 @@
 
   .apresentacao {
     position: relative;
-    flex: 1;
+    flex: 0 1 auto;
     width: 100%;
-    min-height: 122px;
+    height: 144px;
+    min-height: 120px;
+    transition: height 420ms cubic-bezier(0.215, 0.61, 0.355, 1);
   }
+
+  .apresentacao.cadastro { height: 128px; min-height: 104px; }
 
   .recepcao,
   .previa-perfil {
@@ -381,7 +400,7 @@
   .palco {
     flex: 1;
     width: 100%;
-    min-height: 84px;
+    min-height: 72px;
     display: grid;
     place-items: center;
     padding: 8px 0 16px;
@@ -465,13 +484,18 @@
   }
 
   .alternar {
-    margin: 4px 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    margin: 12px 0 0;
     text-align: center;
     color: var(--color-nevoa);
     font-size: 13px;
   }
 
   .alternar button {
+    min-height: 44px;
     padding: 6px 2px;
     border: none;
     background: none;

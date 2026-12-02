@@ -112,7 +112,7 @@
   }
 
   .opcao:has(input:checked) {
-    border-color: var(--color-valvula);
+    border-color: var(--color-valvula-legivel);
     background: var(--color-valvula-fundo);
   }
 
@@ -121,7 +121,7 @@
     width: 18px;
     height: 18px;
     margin: 0;
-    accent-color: var(--color-valvula);
+    accent-color: var(--color-valvula-legivel);
   }
 
   .texto {

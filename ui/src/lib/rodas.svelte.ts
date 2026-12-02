@@ -27,6 +27,7 @@ function defaultIsHidden(): boolean {
 export class PresenceStore {
   byRoda = $state<Record<string, CallPresence[]>>({});
   unavailable = $state<SvelteSet<string>>(new SvelteSet());
+  allUnavailable = $state(false);
 
   #api: AuthedRequest;
   #isHidden: () => boolean;
@@ -47,9 +48,11 @@ export class PresenceStore {
       if (!this.#isHidden()) {
         try {
           this.byRoda = await this.#api<Record<string, CallPresence[]>>('/presence');
+          this.allUnavailable = false;
           this.unavailable = new SvelteSet();
         } catch {
           // Mantém os dados antigos (não esvazia), só marca como indisponíveis.
+          this.allUnavailable = true;
           this.unavailable = new SvelteSet(Object.keys(this.byRoda));
         }
       }

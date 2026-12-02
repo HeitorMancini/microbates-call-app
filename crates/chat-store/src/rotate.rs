@@ -4,7 +4,10 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::crypto::{aad_attachments, aad_email, aad_message, aad_mfa, open, seal_with_version};
+use crate::crypto::{
+    aad_attachments, aad_email, aad_message, aad_mfa, aad_pending_registration_email, open,
+    seal_with_version,
+};
 use crate::keyring::Keyring;
 use crate::repo::RepoError;
 
@@ -13,10 +16,11 @@ use crate::repo::RepoError;
 pub struct RotateStats {
     pub users: u64,
     pub messages: u64,
+    pub pending_registrations: u64,
 }
 
-/// Rewraps up to `batch` stale `users` rows and up to `batch` stale `messages` rows (those
-/// with `key_version < keyring.current_version()`) under the keyring's current version.
+/// Rewraps up to `batch` stale rows per table (`users`, `messages`, and pending
+/// registrations) under the keyring's current version.
 ///
 /// Each table is processed in its own transaction: the stale rows are selected with
 /// `ORDER BY id ... FOR UPDATE SKIP LOCKED`, so concurrent writers (which lock the row
@@ -28,7 +32,7 @@ pub struct RotateStats {
 /// under the old version and others under the new one.
 ///
 /// This is safe to call repeatedly: once nothing is left to rotate it returns
-/// `RotateStats { users: 0, messages: 0 }`. If any row in a table's batch fails to open
+/// `RotateStats::default()` (all three counters zero). If a row in a table's batch fails to open
 /// (corrupted ciphertext, an unexpected key version, etc.), that table's whole batch is
 /// rolled back untouched for a future run and this returns an error; rows already
 /// committed by prior calls are unaffected.
@@ -39,7 +43,55 @@ pub async fn rotate_batch(
 ) -> Result<RotateStats, RepoError> {
     let users = rotate_users_batch(pool, keyring, batch).await?;
     let messages = rotate_messages_batch(pool, keyring, batch).await?;
-    Ok(RotateStats { users, messages })
+    let pending_registrations = rotate_pending_batch(pool, keyring, batch).await?;
+    Ok(RotateStats {
+        users,
+        messages,
+        pending_registrations,
+    })
+}
+
+#[derive(sqlx::FromRow)]
+struct StalePendingRow {
+    id: Uuid,
+    email_ciphertext: Vec<u8>,
+    email_nonce: Vec<u8>,
+    key_version: i16,
+}
+
+async fn rotate_pending_batch(
+    pool: &PgPool,
+    keyring: &Keyring,
+    batch: i64,
+) -> Result<u64, RepoError> {
+    let target = keyring.current_version();
+    let mut tx = pool.begin().await?;
+    let rows: Vec<StalePendingRow> = sqlx::query_as(
+        "SELECT id,email_ciphertext,email_nonce,key_version FROM pending_registrations \
+         WHERE key_version < $1 AND email_ciphertext IS NOT NULL \
+         ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(target)
+    .bind(batch)
+    .fetch_all(&mut *tx)
+    .await?;
+    let count = rows.len() as u64;
+    for row in rows {
+        let aad = aad_pending_registration_email(row.id);
+        let plaintext = open(
+            keyring,
+            row.key_version,
+            &row.email_nonce,
+            &row.email_ciphertext,
+            &aad,
+        )?;
+        let sealed = seal_with_version(keyring, target, &plaintext, &aad)?;
+        sqlx::query("UPDATE pending_registrations SET email_ciphertext=$2,email_nonce=$3,key_version=$4 WHERE id=$1")
+            .bind(row.id).bind(sealed.ciphertext).bind(sealed.nonce.to_vec()).bind(target)
+            .execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(count)
 }
 
 /// Raw shape of a `users` row whose `key_version` is behind the keyring's current

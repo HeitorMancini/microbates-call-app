@@ -1,7 +1,18 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
+async function settleFiniteAnimations(page: Page) {
+  await page.evaluate(async () => {
+    await Promise.all(document.getAnimations()
+      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+      .map((animation) => animation.finished.catch(() => {})));
+  });
+}
+
 async function expectNoA11yViolations(page: Page) {
+  await settleFiniteAnimations(page);
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
 }
@@ -10,12 +21,237 @@ async function expectNoA11yViolations(page: Page) {
 const DEMO_EMAIL = 'demo@sheeshcord.app';
 const DEMO_PASSWORD = 'sheeshcord123';
 
+async function beginSignup(page: Page) {
+  await page.goto('/?mock=1');
+  await page.getByRole('button',{name:'criar uma conta',exact:true}).click();
+  await page.getByLabel('Nome de usuário',{exact:true}).fill('amigo');
+  await page.getByLabel('E-mail',{exact:true}).fill('amigo@example.test');
+  await page.getByLabel('Senha',{exact:true}).fill('goodpass1');
+  await page.getByRole('button',{name:'Criar conta',exact:true}).click();
+}
+
+for (const viewport of [{width:400,height:700},{width:320,height:760}]) {
+  test(`email obrigatório: código e teclado em ${viewport.width}`,async({page},info)=>{
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await beginSignup(page);
+    const dialog = page.getByRole('dialog',{name:'Verifique seu e-mail'});
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveCSS('background-color','rgb(28, 28, 32)');
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toHaveCount(0);
+    expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+    await expect(dialog.getByRole('button',{name:'OK',exact:true})).toBeDisabled();
+    await dialog.getByLabel('Dígito 1 de 6').fill('111111');
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Dígito 1 de 6').evaluate((input)=>{
+      const event = new ClipboardEvent('paste',{clipboardData:new DataTransfer(),bubbles:true,cancelable:true});
+      event.clipboardData!.setData('text/plain','000-123');
+      input.dispatchEvent(event);
+    });
+    await expect(dialog.getByRole('button',{name:'OK',exact:true})).toBeEnabled();
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toHaveCount(0);
+    await expectNoA11yViolations(page);
+    const ok = dialog.getByRole('button',{name:'OK',exact:true});
+    for(let i=0;i<12 && !await ok.evaluate((el)=>el===document.activeElement);i++) await page.keyboard.press('Tab');
+    await expect(ok).toBeFocused();
+    await expect(ok).toBeInViewport();
+    await page.screenshot({path:info.outputPath('verificacao-email.png')});
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toBeVisible();
+  });
+
+  test(`email obrigatório: reenvio invalida código em ${viewport.width}`,async({page})=>{
+    await page.setViewportSize(viewport);
+    await page.clock.install();
+    await beginSignup(page);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const resend = dialog.getByRole('button',{name:'Reenviar código',exact:true});
+    await expect(resend).toBeDisabled();
+    await page.clock.fastForward(61_000);
+    await expect(resend).toBeEnabled();
+    await resend.click();
+    await expect(resend).toBeDisabled();
+    await dialog.getByLabel('Dígito 1 de 6').fill('000123');
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await dialog.getByLabel('Dígito 1 de 6').fill('000124');
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toBeVisible();
+  });
+}
+
+test('email obrigatório: cancelar uma resposta lenta não entra depois',async({page})=>{
+  await page.addInitScript(()=>{
+    const original = Response.prototype.text;
+    Response.prototype.text = async function() {
+      const text = await original.call(this);
+      if(text.includes('"verification_required"') && text.includes('"verificationToken"')) {
+        await new Promise<void>((resolve)=>{
+          (window as unknown as {releaseEmail:()=>void}).releaseEmail=resolve;
+        });
+      }
+      return text;
+    };
+  });
+  await beginSignup(page);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.waitForFunction(()=>typeof(window as unknown as {releaseEmail?:unknown}).releaseEmail==='function');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+  await page.evaluate(()=>(window as unknown as {releaseEmail:()=>void}).releaseEmail());
+  await expect(page.getByRole('heading',{name:'Suas rodas'})).toHaveCount(0);
+  expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+  await expect(page.getByRole('button',{name:'Criar conta',exact:true})).toBeEnabled();
+});
+
+for (const delivery of ['failed','unknown']) {
+  test(`email obrigatório: provedor ${delivery} não anuncia envio`,async({page})=>{
+    await page.addInitScript((delivery)=>{
+      const NativeResponse = Response;
+      window.Response = class extends NativeResponse {
+        constructor(body?:BodyInit|null,init?:ResponseInit) {
+          if (typeof body==='string' && body.includes('"verification_required"')) {
+            const value = JSON.parse(body);
+            value.delivery = delivery;
+            body = JSON.stringify(value);
+          }
+          super(body,init);
+        }
+      };
+    },delivery);
+    await beginSignup(page);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('status')).toContainText(
+      delivery==='failed'?'O envio não foi aceito.':'Não foi possível confirmar o envio.');
+    await expect(dialog.getByRole('status')).not.toContainText('Envio aceito.');
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+    expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+  });
+}
+
+test('email obrigatório: expiração permite reenvio e cinco erros reiniciam cadastro',async({page})=>{
+  await page.clock.install();
+  await beginSignup(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Dígito 1 de 6')).toBeEnabled();
+  await page.clock.fastForward(601_000);
+  await expect(dialog.getByText('Código expirado. Reenvie para continuar.',{exact:true})).toBeVisible();
+  await dialog.getByRole('button',{name:'Reenviar código',exact:true}).click();
+  await expect(dialog.getByText('Código expirado. Reenvie para continuar.',{exact:true})).toHaveCount(0);
+  await dialog.getByLabel('Dígito 1 de 6').fill('111111');
+  for(let i=0;i<5;i++) {
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    if(i<4) await expect(dialog.getByRole('alert')).toBeVisible();
+  }
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('button',{name:'Criar conta',exact:true})).toBeVisible();
+  await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+  expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+});
+
+test('email obrigatório: confirmação perdida retorna ao login sem sessão parcial',async({page})=>{
+  await page.addInitScript(()=>{
+    const original = Response.prototype.text;
+    let lost = false;
+    Response.prototype.text = async function() {
+      const text = await original.call(this);
+      if(!lost && text.includes('"accessToken"')) {
+        lost = true;
+        throw new TypeError('Network error');
+      }
+      return text;
+    };
+  });
+  await beginSignup(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Dígito 1 de 6').fill('000123');
+  await dialog.getByRole('button',{name:'OK',exact:true}).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+  await dialog.getByRole('button',{name:'OK',exact:true}).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText('Conta confirmada. Entre com sua senha.');
+  await expect(page.getByLabel('E-mail',{exact:true})).toHaveValue('amigo@example.test');
+  await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+  await page.getByLabel('Senha',{exact:true}).fill('goodpass1');
+  await page.getByRole('button',{name:'Entrar',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Suas rodas'})).toBeVisible();
+});
+
 async function signIn(page: Page, email = DEMO_EMAIL, password = DEMO_PASSWORD) {
   await page.goto('/?mock=1');
   await page.getByLabel('E-mail', { exact: true }).fill(email);
   await page.getByLabel('Senha', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Entrar' }).click();
 }
+
+test('assinatura: login e cadastro preservam campos e aumentam respiro', async ({ page }, info) => {
+  await page.setViewportSize({ width: 400, height: 700 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?mock=1');
+  for (const modo of ['login', 'register']) {
+    if (modo === 'register') await page.getByRole('button', { name: 'criar uma conta' }).click();
+    for (const invalido of [false, true]) {
+      if (invalido) await page.getByRole('button', { name: modo === 'login' ? 'Entrar' : 'Criar conta', exact: true }).click();
+      const medidas = await page.locator('form.card').evaluate((form) => {
+        const principal = form.querySelector('.acao')!.getBoundingClientRect();
+        const alternar = form.querySelector('.alternar button')!.getBoundingClientRect();
+        const credito = form.parentElement!.querySelector('.credito-microbates')!.getBoundingClientRect();
+        return {
+          gap: alternar.top - principal.bottom, alvo: alternar.height,
+          cabe: form.scrollHeight <= form.clientHeight,
+          livre: credito.top >= alternar.bottom,
+        };
+      });
+      expect(medidas.gap).toBeCloseTo(24, 0);
+      expect(medidas.alvo).toBeGreaterThanOrEqual(44);
+      expect(medidas.cabe).toBe(true);
+      expect(medidas.livre).toBe(true);
+      await expect(page.getByText('desenvolvido por Microbates "Company"', { exact: true })).toHaveCount(1);
+    }
+    await page.screenshot({ path: info.outputPath(`assinatura-${modo}.png`) });
+  }
+});
+
+test('assinatura: segue a moldura compacta sem cobrir controles', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('sheeshcord:interface', 'compacta'));
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+  const conferir = async (moldura: string) => {
+    await settleFiniteAnimations(page);
+    const medidas = await page.locator(moldura).evaluate((frame) => {
+      const r = frame.getBoundingClientRect();
+      const credito = frame.querySelector('.credito-microbates')!.getBoundingClientRect();
+      return {
+        centro: credito.left + credito.width / 2 - r.left - r.width / 2,
+        borda: r.bottom - credito.bottom,
+        livre: Array.from(frame.querySelectorAll('button, input, textarea')).every((el) => {
+          const b = el.getBoundingClientRect();
+          return b.width === 0 || b.height === 0 || b.bottom <= credito.top || b.top >= credito.bottom || b.right <= credito.left || b.left >= credito.right;
+        }),
+      };
+    });
+    expect(medidas.centro).toBeCloseTo(0, 0);
+    expect(medidas.borda).toBeGreaterThanOrEqual(8);
+    expect(medidas.borda).toBeLessThanOrEqual(10);
+    expect(medidas.livre).toBe(true);
+    await expect(page.locator('.credito-microbates')).toHaveCount(1);
+  };
+  await conferir('.janela-home');
+  await page.screenshot({ path: info.outputPath('assinatura-home.png') });
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Geral' })).toBeVisible();
+  await conferir('.tela.sala');
+});
 
 test('tela de entrada por conta é acessível e valida o formulário', async ({ page }) => {
   await page.goto('/?mock=1');
@@ -36,7 +272,48 @@ test('tela de entrada por conta é acessível e valida o formulário', async ({ 
   await expectNoA11yViolations(page);
 });
 
-test('login e cadastro cabem na janela sem rolagem, inclusive com erros', async ({ page }) => {
+for (const viewport of [{ width: 320, height: 520 }, { width: 400, height: 700 }]) {
+  test(`modal interno: cabeçalho e trilho respeitam os cantos em ${viewport.width}`, async ({ page }, info) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await signIn(page);
+    const abrir = page.getByRole('button', { name: 'Configurações', exact: true });
+    await abrir.click();
+    const dialog = page.getByRole('dialog');
+    const conteudo = dialog.locator('.dialogo-conteudo');
+    await expect(conteudo).toBeVisible();
+    await dialog.evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished));
+    });
+    const topoAntes = await dialog.locator('.topo').boundingBox();
+    await conteudo.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    expect(await conteudo.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+    const topoDepois = await dialog.locator('.topo').boundingBox();
+    expect(topoDepois!.y).toBeCloseTo(topoAntes!.y, 0);
+    const modal = (await dialog.boundingBox())!;
+    const scrollport = (await conteudo.boundingBox())!;
+    expect(scrollport.y - modal.y).toBeGreaterThanOrEqual(16);
+    expect(modal.y + modal.height - scrollport.y - scrollport.height).toBeGreaterThanOrEqual(16);
+    await page.mouse.click(modal.x + 8, modal.y + 8);
+    await expect(dialog).toBeVisible();
+    const pronto = dialog.getByRole('button', { name: 'Pronto', exact: true });
+    for (let i = 0; i < 80 && !await pronto.evaluate((el) => el === document.activeElement); i++) {
+      await page.keyboard.press('Tab');
+    }
+    await expect(pronto).toBeFocused();
+    await expect(pronto).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('modal-interno.png') });
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toBeVisible();
+    await expect(abrir).toBeFocused();
+    await abrir.click();
+    await page.mouse.click(1, 1);
+    await expect(dialog).not.toBeVisible();
+  });
+}
+
+test('login e cadastro cabem na janela sem rolagem, inclusive com erros', async ({ page }, info) => {
   await page.setViewportSize({ width: 400, height: 700 });
   await page.goto('/?mock=1');
 
@@ -57,6 +334,7 @@ test('login e cadastro cabem na janela sem rolagem, inclusive com erros', async 
   };
 
   await conferir();
+  await page.screenshot({ path: info.outputPath('login-400x700.png') });
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await conferir();
   await page.getByRole('button', { name: 'criar uma conta' }).click();
@@ -223,43 +501,45 @@ test('prévia alterna os blobs sem desfazer a fileira', async ({ page }) => {
   expect(await posicoes()).toEqual(inicial);
 });
 
-test('login com uma conta existente leva à home dividida', async ({ page }) => {
+test('login com uma conta existente leva à home de rodas', async ({ page }) => {
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Roda Demo/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Roda Demo/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Editar perfil' })).toBeVisible();
   await expectNoA11yViolations(page);
 });
 
-test('cadastro, criar roda, espiar vazia, hover do avatar e editar perfil', async ({ page }) => {
+test('cadastro, criar roda, espiar vazia e editar perfil sem mover avatar', async ({ page }) => {
   await page.goto('/?mock=1');
   await page.getByRole('button', { name: 'Criar uma conta' }).click();
   await page.getByLabel('Nome de usuário').fill(`ana${Date.now()}`);
   await page.getByLabel('E-mail', { exact: true }).fill(`ana${Date.now()}@exemplo.com`);
   await page.getByLabel('Senha', { exact: true }).fill('umasenhaboa');
   await page.getByRole('button', { name: 'Criar conta' }).click();
+  await page.getByLabel('Dígito 1 de 6').fill('000123');
+  await page.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(page.getByText('Você ainda não está em nenhuma roda.')).toBeVisible();
 
   await page.getByRole('button', { name: /Criar roda/ }).click();
   await page.getByLabel('Nome da roda').fill('Nova Roda');
   await page.getByRole('button', { name: 'Criar', exact: true }).click();
-  const cartao = page.getByRole('button', { name: /Nova Roda/ });
+  const cartao = page.getByRole('button', { name: /^Nova Roda/ });
   await expect(cartao).toBeVisible();
 
-  await page.getByRole('button', { name: 'Espiar roda' }).click();
+  await page.getByRole('button', { name: 'Espiar roda Nova Roda' }).click();
   await expect(page.getByText(/sem áudio/i)).toBeVisible();
   await page.keyboard.press('Escape');
 
   const avatar = page.getByTestId('perfil-avatar');
   await cartao.hover();
-  await expect(avatar).toHaveCSS('transform', /matrix/);
+  await expect(avatar).toHaveCSS('transform', 'none');
 
   await page.getByRole('button', { name: 'Editar perfil' }).click();
   await page.getByLabel('Nome de exibição').fill('Ana Nova');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Ana Nova', { exact: true }).first()).toBeVisible();
-  await page.getByRole('radio', { name: 'Azul' }).click();
-  await expect(page.getByRole('radio', { name: 'Azul' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: 'Azul' }).click();
+  await expect(page.getByRole('button', { name: 'Azul' })).toHaveAttribute('aria-pressed', 'true');
   await expectNoA11yViolations(page);
 });
 
@@ -270,7 +550,7 @@ test('login com senha errada mostra o erro do servidor', async ({ page }) => {
 
 test('chat da roda na home: abre, envia e volta sem entrar em call', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: 'Abrir chat da roda' }).click();
+  await page.getByRole('button', { name: 'Abrir chat da roda Roda Demo' }).click();
   await expect(page.getByRole('region', { name: 'Chat da roda Roda Demo' })).toBeVisible();
   await page.getByLabel('Mensagem', { exact: true }).fill('<b>olá</b> pela home');
   await page.keyboard.press('Enter');
@@ -284,7 +564,7 @@ test('chat da roda na home: abre, envia e volta sem entrar em call', async ({ pa
 
 test('na call: chat por atalho e convite por link (o mock é por aba, sem segunda conta)', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: /Roda Demo/ }).click();
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Geral' })).toBeVisible();
 
   await page.keyboard.press('Control+Shift+C');
@@ -301,6 +581,405 @@ test('na call: chat por atalho e convite por link (o mock é por aba, sem segund
   const codigo = await page.getByLabel('Link de convite').inputValue();
   expect(codigo).toContain('/#/convite/');
   await expectNoA11yViolations(page);
+});
+
+test.describe('home redesenhada:', () => {
+  test('compacta inicial usa card e organização vertical dentro de navegador largo', async ({ page }, info) => {
+    await page.setViewportSize({ width: 1100, height: 760 });
+    await page.addInitScript(() => localStorage.setItem('sheeshcord:interface', 'compacta'));
+    await signIn(page);
+    await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+    await expect(page.locator('.janela-home')).toHaveCSS('border-radius', '22px');
+    const medidas = await page.locator('.janela-home').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const perfil = el.querySelector('[aria-label="Seu perfil"]')!.getBoundingClientRect();
+      const lista = el.querySelector('[aria-label="Rodas"]')!.getBoundingClientRect();
+      return { width: r.width, height: r.height, vertical: perfil.bottom <= lista.top, semOverflow: el.scrollWidth <= el.clientWidth };
+    });
+    expect(medidas.width).toBeLessThanOrEqual(400);
+    expect(medidas.height).toBeLessThanOrEqual(700);
+    expect(medidas.vertical).toBe(true);
+    expect(medidas.semOverflow).toBe(true);
+    await expectNoA11yViolations(page);
+    await page.screenshot({ path: info.outputPath('home-compacta.png') });
+  });
+
+  test('expandida mantém espiar e chat independentes da voz', async ({ page }, info) => {
+    await page.setViewportSize({ width: 960, height: 620 });
+    await signIn(page);
+    await page.getByRole('button', { name: 'Espiar roda Roda Demo' }).click();
+    await expect(page.getByText(/sem áudio/i)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Abrir chat da roda Roda Demo' }).click();
+    await expect(page.getByRole('region', { name: 'Chat da roda Roda Demo' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Em call' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expectNoA11yViolations(page);
+    await page.mouse.move(8, 8);
+    await page.screenshot({ path: info.outputPath('home-expandida.png') });
+    await page.getByRole('button', { name: /^Roda Demo/ }).click();
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
+  });
+
+  test('menu do último card longo fica na viewport e aceita teclado', async ({ page }) => {
+    await page.setViewportSize({ width: 760, height: 620 });
+    await signIn(page);
+    for (let i = 1; i <= 6; i++) {
+      await page.getByRole('button', { name: 'Criar roda' }).click();
+      await page.getByLabel('Nome da roda').fill(`Lista ${i}`);
+      await page.getByRole('button', { name: 'Criar', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: 'Criar roda' })).not.toBeVisible();
+    }
+    const ultimo = page.getByRole('button', { name: /^Lista 6/ });
+    await ultimo.click();
+    await page.getByRole('button', { name: 'Geral', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Adicionar call/ }).click();
+    await page.getByLabel('Nome da nova call').fill('Extra');
+    await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await ultimo.click();
+    const menu = page.getByRole('menu', { name: 'Chamadas da roda' });
+    await expect(menu).toBeVisible();
+    expect(await menu.evaluate((el) => el.matches(':popover-open'))).toBe(true);
+    const r = (await menu.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(0);
+    expect(r.y).toBeGreaterThanOrEqual(0);
+    expect(r.x + r.width).toBeLessThanOrEqual(760);
+    expect(r.y + r.height).toBeLessThanOrEqual(620);
+    await page.keyboard.press('Escape');
+    await expect(ultimo).toBeFocused();
+    await ultimo.click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Extra', level: 1 })).toBeVisible();
+  });
+
+  for (const width of [320, 390]) {
+    test(`perfil longo e editor alcançáveis em ${width}px`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: width === 320 ? 760 : 844 });
+      await signIn(page);
+      await page.getByRole('button', { name: 'Editar perfil' }).click();
+      const nome = 'Um nome de exibição bem longo e ainda editável';
+      await page.getByLabel('Nome de exibição').fill(nome);
+      await page.getByLabel('Nome de exibição').press('Enter');
+      await expect(page.getByLabel('Nome de exibição')).toHaveValue(nome);
+      await expect(page.getByRole('dialog', { name: 'Editar perfil' })).toBeVisible();
+      await expect(page.getByLabel('Cor personalizada')).toBeInViewport();
+      await expectNoA11yViolations(page);
+      await page.screenshot({ path: info.outputPath('perfil-dialogo.png') });
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: 'Editar perfil' })).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath('home-estreita.png') });
+    });
+  }
+
+  test('convite inválido mantém valor e Esc devolve foco ao acionador', async ({ page }) => {
+    await signIn(page);
+    await page.getByRole('button', { name: 'Usar convite' }).click();
+    await page.getByLabel('Link ou código de convite').fill('invalido');
+    await page.getByRole('button', { name: 'Entrar com convite' }).click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+    await expect(page.getByLabel('Link ou código de convite')).toHaveValue('invalido');
+    await expectNoA11yViolations(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Usar convite' })).toBeFocused();
+  });
+});
+
+test.describe('aparência:', () => {
+  async function personalizada(page: Page, hex: string) {
+    const input = page.getByLabel('Cor personalizada');
+    await input.evaluate((elemento, valor) => {
+      const campo = elemento as HTMLInputElement;
+      campo.value = valor;
+      campo.dispatchEvent(new Event('input', { bubbles: true }));
+      campo.dispatchEvent(new Event('change', { bubbles: true }));
+    }, hex);
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue(hex);
+  }
+
+  async function contraste(page: Page, seletor: string, propriedade: string) {
+    return page.locator(seletor).first().evaluate((el, prop) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d')!;
+      function pixel(cor: string) {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = cor;
+        ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data;
+      }
+      function lum(rgb: ArrayLike<number>) {
+        const [r, g, b] = [rgb[0], rgb[1], rgb[2]].map((v) => {
+          const n = v / 255;
+          return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const frente = lum(pixel(getComputedStyle(el).getPropertyValue(prop)));
+      let atual: Element | null = prop === 'background-color' ? el.parentElement : el;
+      let fundo = lum([11, 11, 13]);
+      while (atual) {
+        const rgba = pixel(getComputedStyle(atual).backgroundColor);
+        if (rgba[3] === 255) { fundo = lum(rgba); break; }
+        atual = atual.parentElement;
+      }
+      return (Math.max(frente, fundo) + 0.05) / (Math.min(frente, fundo) + 0.05);
+    }, propriedade);
+  }
+
+  test('troca formato com interpolação e restaura preferência após reload', async ({ page }) => {
+    await signIn(page);
+    await page.evaluate(() => document.fonts.ready);
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    const intermediaria = await page.evaluate(async () => {
+      const janela = document.querySelector('.janela-home')!;
+      const inicial = janela.getBoundingClientRect().width;
+      (document.querySelector('input[value="compacta"]') as HTMLInputElement).click();
+      const inicio = performance.now();
+      return new Promise<number | null>((resolve) => {
+        function medir() {
+          const width = janela.getBoundingClientRect().width;
+          if (width > 401 && width < inicial - 1) resolve(width);
+          else if (performance.now() - inicio > 1500) resolve(null);
+          else requestAnimationFrame(medir);
+        }
+        requestAnimationFrame(medir);
+      });
+    });
+    expect(intermediaria).not.toBeNull();
+    await expect.poll(() => page.locator('.janela-home').evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(400);
+    await page.getByRole('button', { name: 'Pronto' }).click();
+    await page.reload();
+    await signIn(page);
+    await expect(page.locator('.janela-home')).toHaveClass(/compacta/);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('radio', { name: /^Expandida/ }).check();
+    await expect.poll(() => page.locator('.janela-home').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(700);
+    expect(await page.locator('.janela-home').evaluate((el) => getComputedStyle(el).transitionDuration.split(',').every((n) => parseFloat(n) < 0.001))).toBe(true);
+    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:interface'))).toBe('expandida');
+  });
+
+  test('aparência na call não desconecta e formato vale ao voltar', async ({ page }) => {
+    await signIn(page);
+    await page.getByRole('button', { name: /^Roda Demo/ }).click();
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('radio', { name: /^Compacta/ }).check();
+    await page.getByRole('button', { name: 'Azul', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Azul', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Pronto' }).click();
+    await expect(page.getByRole('button', { name: 'Sair da call' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await expect(page.locator('.janela-home')).toHaveClass(/compacta/);
+    await expect(page.getByRole('region', { name: 'Em call' })).toBeVisible();
+    await expect(page.locator('.criar')).toHaveCSS('background-color', 'rgb(111, 168, 255)');
+    await page.getByRole('button', { name: 'Voltar', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
+  });
+
+  test('cores exatas, texto, foco e controles permanecem legíveis e resetam ao blob', async ({ page }) => {
+    await signIn(page);
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('button', { name: 'Cor do blob' }).click();
+    await expect(page.getByLabel('Cor personalizada')).toBeEnabled();
+    const automatica = await page.getByLabel('Cor personalizada').inputValue();
+    await page.getByRole('button', { name: 'Azul', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Azul', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const [hex, rgb] of [
+      ['#6fa8ff', 'rgb(111, 168, 255)'], ['#000000', 'rgb(0, 0, 0)'],
+      ['#ffffff', 'rgb(255, 255, 255)'], ['#777777', 'rgb(119, 119, 119)'], ['#808080', 'rgb(128, 128, 128)'],
+    ]) {
+      await personalizada(page, hex);
+      await expect(page.locator('.criar')).toHaveCSS('background-color', rgb);
+      expect(await contraste(page, '.criar', 'color')).toBeGreaterThanOrEqual(4.5);
+      await page.getByLabel('Cor personalizada').focus();
+      expect(await contraste(page, 'input[type="color"]', 'outline-color')).toBeGreaterThanOrEqual(3);
+    }
+    await page.getByRole('slider', { name: /Sensibilidade do microfone/ }).evaluate((el) => {
+      (el as HTMLInputElement).value = '0';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.locator('.medidor .barra.cortado')).toBeVisible();
+    expect(await contraste(page, '.medidor .barra.cortado', 'background-color')).toBeGreaterThanOrEqual(3);
+    expect(await contraste(page, '.slider .tr[data-traco="false"]', 'background-color')).toBeGreaterThanOrEqual(3);
+    await page.getByRole('button', { name: 'Pronto' }).click();
+    await page.getByRole('button', { name: /^Roda Demo/ }).click();
+    await page.getByRole('button', { name: 'Compartilhar tela', exact: true }).click();
+    await expect(page.locator('.opcao:has(input:checked)').first()).toBeVisible();
+    expect(await contraste(page, '.opcao:has(input:checked)', 'border-top-color')).toBeGreaterThanOrEqual(3);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await expect(page.locator('.criar')).toHaveCSS('background-color', 'rgb(128, 128, 128)');
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('button', { name: 'Cor do blob' }).click();
+    await expect(page.getByLabel('Cor personalizada')).toHaveValue(automatica);
+    await expectNoA11yViolations(page);
+  });
+
+  test('fundo sutil é único, usa mesma preferência e preserva cena na call', async ({ page }) => {
+    await signIn(page);
+    await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '0.42');
+    await expect(page.locator('.fundo-ascii')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    const antes = await page.evaluate(() => localStorage.getItem('sheeshcord:ultima-cena'));
+    await page.getByRole('dialog').getByRole('button', { name: 'Trocar fundo', exact: true }).click();
+    const cena = await page.evaluate(() => localStorage.getItem('sheeshcord:ultima-cena'));
+    expect(cena).not.toBe(antes);
+    await page.getByRole('checkbox', { name: 'Mostrar fundo ASCII' }).uncheck();
+    await expect(page.locator('.fundo-ascii canvas')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:fundo-ascii'))).toBe('off');
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Trocar fundo' })).toBeDisabled();
+    await page.getByRole('checkbox', { name: 'Mostrar fundo ASCII' }).check();
+    await page.getByRole('button', { name: 'Pronto' }).click();
+    await page.getByRole('button', { name: 'Abrir chat da roda Roda Demo' }).click();
+    await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '0.42');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Roda Demo/ }).click();
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
+    await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '1');
+    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:ultima-cena'))).toBe(cena);
+    await expect(page.locator('.fundo-ascii canvas')).toHaveCount(1);
+  });
+
+  for (const [width, height] of [[320, 760], [390, 844], [720, 520], [960, 620]]) {
+    test(`ajustes cabem por teclado em ${width}×${height}`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      await signIn(page);
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+      await expect(page.getByRole('radio', { name: /^Compacta/ })).toBeVisible();
+      await expectNoA11yViolations(page);
+      await page.screenshot({ path: info.outputPath('aparencia-topo.png') });
+      let pronto = false;
+      for (let i = 0; i < 40; i++) {
+        await page.keyboard.press('Tab');
+        const foco = page.locator(':focus');
+        const r = await foco.boundingBox();
+        if (r) { expect(r.y).toBeGreaterThanOrEqual(0); expect(r.y + r.height).toBeLessThanOrEqual(height); }
+        if (await page.getByRole('button', { name: 'Pronto' }).evaluate((el) => el === document.activeElement)) {
+          pronto = true;
+          break;
+        }
+      }
+      expect(pronto).toBe(true);
+      await page.screenshot({ path: info.outputPath('ajustes.png') });
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('dialog', { name: 'Configurações' })).not.toBeVisible();
+      await expect(page.getByRole('button', { name: 'Configurações', exact: true })).toBeFocused();
+      await page.screenshot({ path: info.outputPath('home.png') });
+    });
+  }
+});
+
+test.describe('refinos:', () => {
+  test('switch rápido compartilha formato com ajustes e cabe no cabeçalho compacto', async ({ page }) => {
+    test.setTimeout(60_000);
+    await signIn(page);
+    const alternar = page.getByRole('switch', { name: 'Interface expandida' });
+    await expect(alternar).toBeChecked();
+    await alternar.click();
+    await expect(page.locator('.janela-home')).toHaveClass(/compacta/);
+    await expect(alternar).not.toBeChecked();
+    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:interface'))).toBe('compacta');
+    await page.setViewportSize({ width: 320, height: 760 });
+    const limites = await alternar.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const frame = el.closest('.janela-home')!.getBoundingClientRect();
+      return { altura: r.height, dentro: r.left >= frame.left && r.right <= frame.right };
+    });
+    expect(limites.altura).toBeGreaterThanOrEqual(44);
+    expect(limites.dentro).toBe(true);
+    await alternar.focus();
+    await page.keyboard.press('Space');
+    await expect(alternar).toBeChecked();
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await expect(page.getByRole('radio', { name: /^Expandida/ })).toBeChecked();
+    await page.getByRole('radio', { name: /^Compacta/ }).check();
+    await page.getByRole('button', { name: 'Pronto', exact: true }).click();
+    await expect(alternar).not.toBeChecked();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expectNoA11yViolations(page);
+  });
+
+  test('login e cadastro mantêm os grupos próximos e todos os controles dentro do card', async ({ page }, info) => {
+    await page.setViewportSize({ width: 400, height: 700 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/?mock=1');
+    await expect(page.locator('.roda .membro')).toHaveCount(5);
+    const distancia = async (anterior: string, proximo: string) => {
+      const a = await page.locator(anterior).boundingBox();
+      const b = await page.locator(proximo).boundingBox();
+      return b!.y - a!.y - a!.height;
+    };
+    expect(await distancia('.roda', '#campo-email')).toBeLessThanOrEqual(40);
+    await page.screenshot({ path: info.outputPath('login-ajustado.png') });
+    await page.getByRole('button', { name: 'criar uma conta' }).click();
+    expect(await distancia('.vazio', '#campo-username')).toBeLessThanOrEqual(40);
+    await page.screenshot({ path: info.outputPath('cadastro-ajustado.png') });
+    await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+    expect(await page.locator('form.card').evaluate((form) => {
+      const r = form.getBoundingClientRect();
+      return form.scrollHeight <= form.clientHeight && [...form.querySelectorAll('input, button, .erro')].every((el) => {
+        const box = el.getBoundingClientRect();
+        return box.top >= r.top && box.bottom <= r.bottom;
+      });
+    })).toBe(true);
+  });
+
+  test('blob do perfil é transparente, animado e estável ao mudar nome de exibição', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await signIn(page);
+    const avatar = page.getByTestId('perfil-avatar').locator('.avatar');
+    await expect(avatar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const corpo = avatar.locator('svg path').first();
+    await expect(corpo).toBeVisible();
+    const forma = await corpo.getAttribute('d');
+    const animacoes = await avatar.evaluate((el) => el.getAnimations({ subtree: true }).filter((animation) =>
+      animation.effect?.getComputedTiming().iterations === Infinity).length);
+    expect(animacoes).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Editar perfil' }).click();
+    await page.getByLabel('Nome de exibição').fill('Novo apelido');
+    await page.getByLabel('Nome de exibição').press('Enter');
+    await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
+    await expect(page.locator('.perfil .nome')).toHaveText('Novo apelido');
+    await expect(corpo).toHaveAttribute('d', forma!);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(avatar.locator('svg')).toHaveCount(0);
+    await expect(avatar.locator('img')).toBeVisible();
+  });
+
+  test('scrollbars de conteúdo e modal usam trilho fino de destaque e indicador neutro', async ({ page }, info) => {
+    await page.setViewportSize({ width: 400, height: 700 });
+    await signIn(page);
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('button', { name: 'Azul', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Azul', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const selector of ['.principal', 'dialog[open] .dialogo-conteudo']) {
+      const estilos = await page.locator(selector).evaluate((el) => ({
+        largura: getComputedStyle(el, '::-webkit-scrollbar').width,
+        trilho: getComputedStyle(el, '::-webkit-scrollbar-track').backgroundImage,
+        indicador: getComputedStyle(el, '::-webkit-scrollbar-thumb').backgroundColor,
+        padrao: getComputedStyle(el).scrollbarWidth,
+      }));
+      expect(estilos.largura).toBe('7px');
+      expect(estilos.trilho).toContain('rgb(111, 168, 255)');
+      expect(estilos.indicador).toBe('rgb(236, 236, 240)');
+      expect(estilos.padrao).toBe('auto');
+    }
+    const scroll = await page.locator('dialog[open] .dialogo-conteudo').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    expect(scroll).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath('scrollbar-modal.png') });
+  });
 });
 
 // As jornadas abaixo (entrar numa chamada, mutar, compartilhar tela, trocar de

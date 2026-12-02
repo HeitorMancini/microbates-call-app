@@ -3,6 +3,7 @@
 use std::fmt;
 
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{map_insert_error, RepoError};
@@ -35,6 +36,8 @@ pub struct User {
     pub mfa_enabled: bool,
     pub key_version: i16,
     pub password_hash: Option<String>,
+    pub email_verified_at: Option<OffsetDateTime>,
+    pub email_verification_required: bool,
 }
 
 impl fmt::Debug for User {
@@ -67,6 +70,8 @@ struct UserRow {
     role: String,
     mfa_enabled: bool,
     password_hash: Option<String>,
+    email_verified_at: Option<OffsetDateTime>,
+    email_verification_required: bool,
 }
 
 impl UserRow {
@@ -89,6 +94,8 @@ impl UserRow {
             mfa_enabled: self.mfa_enabled,
             key_version: self.key_version,
             password_hash: self.password_hash,
+            email_verified_at: self.email_verified_at,
+            email_verification_required: self.email_verification_required,
         })
     }
 }
@@ -101,16 +108,26 @@ pub async fn create_user(
     keyring: &Keyring,
     u: NewUser<'_>,
 ) -> Result<User, RepoError> {
+    let mut tx = pool.begin().await?;
+    let user = create_user_in_tx(&mut tx, keyring, u, None).await?;
+    tx.commit().await?;
+    Ok(user)
+}
+
+pub(crate) async fn create_user_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    keyring: &Keyring,
+    u: NewUser<'_>,
+    verified_at: Option<OffsetDateTime>,
+) -> Result<User, RepoError> {
     let id = Uuid::now_v7();
     let normalized_email = u.email.trim().to_lowercase();
     let email_hmac = keyring.email_blind_index(u.email);
     let sealed = seal(keyring, normalized_email.as_bytes(), &aad_email(id));
 
-    let mut tx = pool.begin().await?;
-
     sqlx::query(
         "INSERT INTO users (id, username, email_ciphertext, email_nonce, email_hmac, \
-         password_hash, key_version) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+         password_hash, key_version, email_verified_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(u.username)
@@ -119,17 +136,16 @@ pub async fn create_user(
     .bind(email_hmac.as_slice())
     .bind(u.password_hash)
     .bind(sealed.key_version)
-    .execute(&mut *tx)
+    .bind(verified_at)
+    .execute(&mut **tx)
     .await
     .map_err(map_insert_error)?;
 
     sqlx::query("INSERT INTO user_profiles (user_id, display_name) VALUES ($1, $2)")
         .bind(id)
         .bind(u.username)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-
-    tx.commit().await?;
 
     Ok(User {
         id,
@@ -140,6 +156,8 @@ pub async fn create_user(
         mfa_enabled: false,
         key_version: sealed.key_version,
         password_hash: u.password_hash.map(|p| p.to_string()),
+        email_verified_at: verified_at,
+        email_verification_required: true,
     })
 }
 
@@ -155,7 +173,8 @@ pub async fn find_by_email(
 
     let row = sqlx::query_as::<_, UserRow>(
         "SELECT id, username, email_ciphertext, email_nonce, key_version, status, role, \
-         mfa_enabled, password_hash FROM users WHERE email_hmac = $1 AND deleted_at IS NULL",
+         mfa_enabled, password_hash, email_verified_at, email_verification_required \
+         FROM users WHERE email_hmac = $1 AND deleted_at IS NULL",
     )
     .bind(email_hmac.as_slice())
     .fetch_optional(pool)

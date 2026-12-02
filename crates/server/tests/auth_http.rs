@@ -5,9 +5,9 @@ use std::net::SocketAddr;
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Method, Request, StatusCode};
-use axum::Router;
 use chat_store::keyring::Keyring;
 use common::test_pool;
+use common::TestApp;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use server::{build_app, AppState, Config, Hub, Limiter};
@@ -37,6 +37,7 @@ fn test_config() -> Config {
     map.insert("LIVEKIT_API_KEY", "devkey");
     map.insert("LIVEKIT_API_SECRET", "devsecretdevsecretdevsecretdevsecret");
     map.insert("LIVEKIT_URL", "ws://127.0.0.1:7880");
+    map.insert("RESEND_API_KEY", common::TEST_RESEND_API_KEY);
     Config::from_lookup(move |name| map.get(name).map(|v| (*v).to_owned()))
         .expect("config should load")
 }
@@ -44,21 +45,27 @@ fn test_config() -> Config {
 /// Builds the app for `pool`, with a `MockConnectInfo` layer so `ConnectInfo<SocketAddr>`
 /// is available to handlers under `tower::ServiceExt::oneshot` the same way it would be
 /// under a real listener bound with `into_make_service_with_connect_info`.
-fn app(pool: PgPool) -> Router {
+fn app(pool: PgPool) -> TestApp {
+    let mailer = std::sync::Arc::new(common::RecordingEmailSender::default());
     let state = AppState {
         pool,
         keyring: test_keyring(),
+        verification_key: common::test_verification_key(),
+        email_sender: mailer.clone(),
         config: test_config(),
         hub: Hub::default(),
         limiter: Limiter::new(),
         avatar_store: common::test_avatar_store(),
         presence: server::presence::PresenceCache::default(),
     };
-    build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))))
+    (
+        build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0)))),
+        mailer,
+    )
 }
 
-async fn send(app: Router, req: Request<Body>) -> (StatusCode, Value) {
-    let res = app.oneshot(req).await.unwrap();
+async fn send(app: TestApp, req: Request<Body>) -> (StatusCode, Value) {
+    let res = app.0.oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -112,10 +119,8 @@ async fn register_login_refresh_logout_flow() {
     };
     let app = app(pool);
 
-    let register =
-        json!({ "username": "heidi", "email": "heidi@example.com", "password": "hunter222" });
-    let (status, body) = send(app.clone(), post("/auth/register", register)).await;
-    assert_eq!(status, StatusCode::OK, "register: {body}");
+    let body =
+        common::register_verified(&app.0, &app.1, "heidi", "heidi@example.com", "hunter222").await;
     let access_token = body["accessToken"].as_str().unwrap().to_owned();
     let refresh_token = body["refreshToken"].as_str().unwrap().to_owned();
     assert_eq!(body["user"]["username"], "heidi");
@@ -181,10 +186,9 @@ async fn register_has_no_group_password_requirement() {
 
     // No `groupPassword`/`password` field for a shared room password anywhere in the
     // request: only the account's own `username`/`email`/`password`.
-    let register =
-        json!({ "username": "nopass", "email": "nopass@example.com", "password": "goodpass1" });
+    let register = json!({ "username": "nopass", "email": "nopass@example.com", "password": "goodpass1", "verificationFlow":"email-code-v1" });
     let (status, body) = send(app, post("/auth/register", register)).await;
-    assert_eq!(status, StatusCode::OK, "register: {body}");
+    assert_eq!(status, StatusCode::ACCEPTED, "register: {body}");
 }
 
 #[tokio::test]
@@ -194,9 +198,7 @@ async fn login_failures_identical_body() {
     };
     let app = app(pool);
 
-    let register =
-        json!({ "username": "bob", "email": "bob@example.com", "password": "correct-horse" });
-    send(app.clone(), post("/auth/register", register)).await;
+    common::register_verified(&app.0, &app.1, "bob", "bob@example.com", "correct-horse").await;
 
     let wrong_password = json!({ "email": "bob@example.com", "password": "totally-wrong" });
     let (status_a, body_a) = send(app.clone(), post("/auth/login", wrong_password)).await;
@@ -216,9 +218,14 @@ async fn eleventh_login_failure_and_sixth_register_in_an_hour_are_429() {
     };
     let app = app(pool);
 
-    let register =
-        json!({ "username": "carol", "email": "carol@example.com", "password": "correct-horse" });
-    send(app.clone(), post("/auth/register", register)).await;
+    common::register_verified(
+        &app.0,
+        &app.1,
+        "carol",
+        "carol@example.com",
+        "correct-horse",
+    )
+    .await;
 
     for i in 0..10 {
         let wrong = json!({ "email": "carol@example.com", "password": "wrong" });
@@ -242,8 +249,7 @@ async fn sixth_register_in_an_hour_is_429() {
     };
     let app = app(pool);
 
-    let register =
-        json!({ "username": "carol2", "email": "carol2@example.com", "password": "correct-horse" });
+    let register = json!({ "username": "carol2", "email": "carol2@example.com", "password": "correct-horse", "verificationFlow":"email-code-v1" });
     send(app.clone(), post("/auth/register", register)).await;
 
     // A sixth registration attempt in the same hour (from the same client
@@ -254,12 +260,12 @@ async fn sixth_register_in_an_hour_is_429() {
             "username": format!("reguser{i}"),
             "email": format!("reguser{i}@example.com"),
             "password": "goodpass1",
+            "verificationFlow":"email-code-v1",
         });
         let (status, body) = send(app.clone(), post("/auth/register", register)).await;
-        assert_eq!(status, StatusCode::OK, "register {i}: {body}");
+        assert_eq!(status, StatusCode::ACCEPTED, "register {i}: {body}");
     }
-    let sixth =
-        json!({ "username": "reguser5", "email": "reguser5@example.com", "password": "goodpass1" });
+    let sixth = json!({ "username": "reguser5", "email": "reguser5@example.com", "password": "goodpass1", "verificationFlow":"email-code-v1" });
     let (status, _) = send(app.clone(), post("/auth/register", sixth)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
@@ -275,6 +281,11 @@ async fn expired_or_revoked_jwt_is_401() {
     let user = chat_store::auth::register(&pool, &keyring, "dave", "dave@example.com", "goodpass1")
         .await
         .expect("register should succeed");
+    sqlx::query("UPDATE users SET email_verified_at=now() WHERE id=$1")
+        .bind(user.id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let session = chat_store::sessions::create_session(&pool, user.id, None, None)
         .await
         .expect("create_session should succeed");
@@ -321,7 +332,7 @@ async fn oversized_login_body_is_413_but_normal_body_still_works() {
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(vec![b'a'; 64 * 1024]))
         .unwrap();
-    let res = app.clone().oneshot(oversized).await.unwrap();
+    let res = app.0.clone().oneshot(oversized).await.unwrap();
     assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
 
     // A normal, well-under-the-limit login body is unaffected by the new limit (still

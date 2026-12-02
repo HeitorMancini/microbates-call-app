@@ -10,6 +10,7 @@
     calls,
     presence,
     callAtualId = null,
+    ancora,
     onescolher,
     onfechar,
   }: {
@@ -18,6 +19,7 @@
     presence: CallPresence[] | undefined;
     /** Call em que o usuário já está (marcada com "Você está aqui"). */
     callAtualId?: string | null;
+    ancora?: HTMLElement;
     onescolher: (call: Call) => void;
     onfechar: () => void;
   } = $props();
@@ -35,8 +37,32 @@
   });
 
   $effect(() => {
+    const el = raiz;
+    if (!el) return;
+    el.showPopover?.();
+    reposicionar();
     raiz?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    document.addEventListener('scroll', reposicionar, true);
+    window.addEventListener('resize', reposicionar);
+    return () => {
+      document.removeEventListener('scroll', reposicionar, true);
+      window.removeEventListener('resize', reposicionar);
+      el.hidePopover?.();
+    };
   });
+
+  function reposicionar() {
+    if (!raiz) return;
+    const retangulo = (ancora ?? raiz.parentElement)?.getBoundingClientRect();
+    if (!retangulo) return;
+    const largura = Math.min(Math.max(280, retangulo.width), window.innerWidth - 16);
+    raiz.style.width = `${largura}px`;
+    const altura = raiz.getBoundingClientRect().height;
+    const top = retangulo.bottom + 6 + altura <= window.innerHeight - 8
+      ? retangulo.bottom + 6 : retangulo.top - altura - 6;
+    raiz.style.left = `${Math.max(8, Math.min(retangulo.left, window.innerWidth - largura - 8))}px`;
+    raiz.style.top = `${Math.max(8, Math.min(top, window.innerHeight - altura - 8))}px`;
+  }
 
   function itens(): HTMLElement[] {
     return raiz ? [...raiz.querySelectorAll<HTMLElement>('[role="menuitem"]')] : [];
@@ -65,14 +91,14 @@
 
   // "Fora" é fora do cartão inteiro (o pai), para o clique no próprio cartão só alternar o menu.
   function aoClicarFora(e: PointerEvent) {
-    const ancora = raiz?.parentElement;
-    if (ancora && !ancora.contains(e.target as Node)) onfechar();
+    const alvo = e.target as Node;
+    if (!raiz?.contains(alvo) && !(ancora ?? raiz?.parentElement)?.contains(alvo)) onfechar();
   }
 </script>
 
 <svelte:window onpointerdown={aoClicarFora} />
 
-<div class="menu" bind:this={raiz} role="menu" aria-label="Chamadas da roda" tabindex="-1" onkeydown={aoTeclar}>
+<div class="menu" popover="manual" bind:this={raiz} role="menu" aria-label="Chamadas da roda" tabindex="-1" onkeydown={aoTeclar}>
   {#each ordenadas as call (call.id)}
     {@const pessoas = pessoasDe(call)}
     <button type="button" class="item" role="menuitem" onclick={() => onescolher(call)}>
@@ -97,14 +123,16 @@
 
 <style>
   .menu {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
+    position: fixed;
+    inset: auto;
     z-index: 15;
     display: grid;
     gap: 2px;
-    margin-top: 6px;
+    margin: 0;
+    box-sizing: border-box;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    color: var(--color-giz);
     padding: 6px;
     border: 1px solid var(--color-trilho);
     border-radius: var(--radius-botao);

@@ -38,7 +38,7 @@
       .filter((p, i, todos) => todos.findIndex((q) => q.userId === p.userId) === i),
   );
   const total = $derived((presence ?? []).reduce((n, c) => n + c.participants.length, 0));
-  const status = $derived(unavailable ? 'indisponível' : presence === undefined ? '' : total > 0 ? `${total} na call` : 'vazia');
+  const status = $derived(unavailable ? 'Presença indisponível' : presence === undefined ? 'Carregando presença…' : total > 0 ? `${total} na call` : 'Ninguém na call');
   const varias = $derived(roda.calls.length > 1);
   const menuAberto = $derived(varias && menu.dono === eu);
 
@@ -72,6 +72,7 @@
     bind:this={botao}
     type="button"
     class="cartao"
+    disabled={roda.calls.length === 0}
     aria-haspopup={varias ? 'menu' : undefined}
     aria-expanded={varias ? menuAberto : undefined}
     onclick={ativar}
@@ -97,13 +98,13 @@
   </button>
 
   <div class="icones">
-    <button type="button" class="icone" aria-label="Espiar roda" title="Espiar (sem entrar na call)" onclick={(e) => { e.stopPropagation(); onespiar(); }}>
+    <button type="button" class="icone" aria-label="Espiar roda {roda.name}" title="Espiar (sem entrar na call)" onclick={(e) => { e.stopPropagation(); onespiar(); }}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
         <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
         <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" />
       </svg>
     </button>
-    <button type="button" class="icone" aria-label="Abrir chat da roda" title="Chat da roda" onclick={(e) => { e.stopPropagation(); onchat(); }}>
+    <button type="button" class="icone" aria-label="Abrir chat da roda {roda.name}" title="Chat da roda" onclick={(e) => { e.stopPropagation(); onchat(); }}>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
         <path d="M4 5h16v11H9l-5 4V5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
       </svg>
@@ -111,18 +112,28 @@
   </div>
 
   {#if menuAberto}
-    <ChamadasMenu {auth} calls={roda.calls} {presence} {callAtualId} onescolher={escolher} onfechar={fecharMenu} />
+    <ChamadasMenu {auth} calls={roda.calls} {presence} {callAtualId} ancora={botao} onescolher={escolher} onfechar={fecharMenu} />
   {/if}
 </div>
 
 <style>
   .cartao-wrap {
     position: relative;
+    border: 1px solid #ffffff17;
+    border-radius: 16px;
+    background: rgb(24 24 28 / 0.88);
+    transition: transform 200ms var(--ease-saida), border-color 200ms, background 200ms;
+  }
+
+  .cartao-wrap:hover {
+    transform: translateY(-2px);
+    border-color: var(--color-valvula-legivel);
+    background: rgb(29 29 33 / 0.95);
   }
 
   .cartao {
     width: 100%;
-    min-height: 72px;
+    min-height: 112px;
     display: grid;
     grid-template-columns: 1fr auto;
     grid-template-areas:
@@ -130,10 +141,10 @@
       'status avatares';
     align-items: center;
     column-gap: 12px;
-    padding: 10px 112px 10px 16px;
-    border-radius: var(--radius-botao);
-    border: 1px solid var(--color-trilho);
-    background: var(--color-placa);
+    padding: 20px 112px 20px 20px;
+    border-radius: inherit;
+    border: 0;
+    background: transparent;
     text-align: left;
     transition:
       transform 220ms var(--ease-saida),
@@ -143,7 +154,6 @@
 
   .cartao:hover,
   .cartao:focus-visible {
-    border-color: var(--color-valvula);
     background: var(--color-valvula-fundo);
   }
 
@@ -161,7 +171,7 @@
 
   .nome {
     font-weight: 700;
-    font-size: 17px;
+    font-size: 20px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -236,7 +246,17 @@
   }
 
   .icone:hover {
-    color: var(--color-giz);
+    color: var(--color-valvula-legivel);
     background: var(--color-casco);
+  }
+
+  @container (max-width: 820px) {
+    .avatares { display: none; }
+    .cartao { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'nome' 'status'; }
+  }
+  @container (max-width: 600px) {
+    .cartao { min-height: 100px; padding: 14px 100px 14px 12px; }
+    .nome { font-size: 18px; }
+    .status { font-size: 12px; overflow-wrap: anywhere; }
   }
 </style>

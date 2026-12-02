@@ -8,6 +8,108 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+#[tokio::test]
+async fn rotate_pending_email_and_ignore_consumed_receipt() {
+    use chat_store::email_verification::*;
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let key = VerificationKey::from_lookup(|_| Some(hex::encode([18; 32]))).unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    let pending = begin_registration(
+        &pool,
+        &keyring_v1(),
+        &key,
+        RegistrationInput {
+            username: "pending",
+            email: "pending@example.com",
+            password_hash: "fixture",
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    let before: (Vec<u8>, Vec<u8>) = sqlx::query_as(
+        "SELECT email_nonce,email_ciphertext FROM pending_registrations WHERE id=$1",
+    )
+    .bind(pending.meta.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let stats = rotate_batch(&pool, &keyring_v1_v2(), 10).await.unwrap();
+    assert_eq!(stats.pending_registrations, 1);
+    let (version, nonce, cipher): (i16, Vec<u8>, Vec<u8>) = sqlx::query_as(
+        "SELECT key_version,email_nonce,email_ciphertext FROM pending_registrations WHERE id=$1",
+    )
+    .bind(pending.meta.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(version, 2);
+    assert_ne!(before.0, nonce);
+    assert_ne!(before.1, cipher);
+    assert_eq!(
+        chat_store::crypto::open(
+            &keyring_v1_v2(),
+            version,
+            &nonce,
+            &cipher,
+            &chat_store::crypto::aad_pending_registration_email(pending.meta.id)
+        )
+        .unwrap(),
+        b"pending@example.com"
+    );
+    verify_registration(
+        &pool,
+        &keyring_v1_v2(),
+        &key,
+        pending.meta.id,
+        pending.verification_token.as_deref().unwrap(),
+        1,
+        &pending.code,
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rotate_batch(&pool, &keyring_v1_v2(), 10).await.unwrap(),
+        RotateStats::default()
+    );
+}
+
+#[tokio::test]
+async fn corrupt_pending_email_rolls_back_its_entire_rotation_batch() {
+    use chat_store::email_verification::*;
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let key = VerificationKey::from_lookup(|_| Some(hex::encode([18; 32]))).unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    for email in ["first@example.com", "second@example.com"] {
+        begin_registration(
+            &pool,
+            &keyring_v1(),
+            &key,
+            RegistrationInput {
+                username: "pending",
+                email,
+                password_hash: "fixture",
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE pending_registrations SET email_ciphertext=decode('00','hex') WHERE id=(SELECT id FROM pending_registrations ORDER BY id DESC LIMIT 1)")
+        .execute(&pool).await.unwrap();
+    assert!(rotate_batch(&pool, &keyring_v1_v2(), 10).await.is_err());
+    let versions: Vec<i16> = sqlx::query_scalar("SELECT key_version FROM pending_registrations")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(versions, vec![1, 1]);
+}
+
 /// Keyring with only `APP_DATA_KEY_V1` set (current_version() == 1).
 fn keyring_v1() -> Keyring {
     use base64::Engine;
@@ -115,7 +217,8 @@ async fn rotate_moves_v1_rows_to_v2_and_stays_readable() {
         stats,
         RotateStats {
             users: 1,
-            messages: 2
+            messages: 2,
+            ..RotateStats::default()
         }
     );
 
@@ -185,7 +288,8 @@ async fn rotate_is_idempotent() {
         first,
         RotateStats {
             users: 1,
-            messages: 0
+            messages: 0,
+            ..RotateStats::default()
         }
     );
 
@@ -196,7 +300,8 @@ async fn rotate_is_idempotent() {
         second,
         RotateStats {
             users: 0,
-            messages: 0
+            messages: 0,
+            ..RotateStats::default()
         }
     );
 }
@@ -232,7 +337,8 @@ async fn rotate_respects_batch_size() {
             stats,
             RotateStats {
                 users: 1,
-                messages: 0
+                messages: 0,
+                ..RotateStats::default()
             },
             "each call with batch=1 should rotate exactly one stale user row"
         );
@@ -247,7 +353,8 @@ async fn rotate_respects_batch_size() {
         done,
         RotateStats {
             users: 0,
-            messages: 0
+            messages: 0,
+            ..RotateStats::default()
         }
     );
 }
@@ -292,7 +399,8 @@ async fn rotate_aborts_row_on_tamper() {
         first_batch,
         RotateStats {
             users: 1,
-            messages: 0
+            messages: 0,
+            ..RotateStats::default()
         }
     );
     assert_eq!(key_version_of_user(&pool, first.id).await, 2);

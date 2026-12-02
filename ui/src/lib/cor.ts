@@ -88,6 +88,21 @@ export interface Destaque {
   oklch: Oklch;
 }
 
+export function contrasteEntre(a: string, b: string): number {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+export function destaqueExato(hex: string): Destaque {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new TypeError('Cor inválida.');
+  const cor = hex.toUpperCase();
+  const escuro = contrasteEntre(cor, '#0b0b0c');
+  const branco = contrasteEntre(cor, '#ffffff');
+  const texto = Math.max(escuro, branco) < 4.5 ? '#000000' : escuro >= branco ? '#0b0b0c' : '#ffffff';
+  return { cor, texto, oklch: hexToOklch(cor) };
+}
+
 export function destaqueDe(hexBlob: string): Destaque {
   const { H } = hexToOklch(hexBlob);
   const { L, C } = cusp(H);

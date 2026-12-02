@@ -17,6 +17,9 @@
 
 ## Cutover: contas e rodas (ordem obrigatória)
 
+**Para a verificação obrigatória, siga primeiro o runbook abaixo.** O cutover
+histórico de contas não autoriza voltar a um cadastro que dispense prova.
+
 O `pwa.yml` publica a nova UI no GitHub Pages a cada push em `main` que mexa em `ui/`; a UI
 nova só funciona contra o server novo (`/auth/*`). Por isso:
 
@@ -24,7 +27,8 @@ nova só funciona contra o server novo (`/auth/*`). Por isso:
    - copie os `docker-compose.yml`/`Caddyfile` novos para `/opt/sheeshcord` (mesclando à mão
      no servidor doméstico: Postgres, volume `avatars` e as rotas `@server` do Caddy);
    - acrescente ao `.env`: `POSTGRES_PASSWORD`, `JWT_SECRET`, `APP_HMAC_KEY`,
-     `APP_DATA_KEY_V1` (guarde as chaves em backup) e `DOMAIN` conforme acima;
+     `APP_DATA_KEY_V1`, `APP_EMAIL_VERIFICATION_KEY`, `RESEND_API_KEY`, `RESEND_FROM`
+     (guarde as chaves em backup) e `DOMAIN` conforme acima;
    - rode `docker compose config` e `caddy validate`.
 2. **Publique a imagem do server** (`deploy.yml`: Actions → *Run workflow* na branch, ou
    merge) e suba a stack: `docker compose pull && docker compose up -d`. As migrações do
@@ -56,6 +60,58 @@ App ──UDP 50000–50200 / TCP 7881──────────────
 | `.env.example`       | Modelo das variáveis secretas (copie para `.env` na VM)         |
 | `bootstrap.sh`       | Prepara a VM: Docker, firewall, `/opt/sheeshcord`               |
 | `livekit.dev.yaml`   | Só para desenvolvimento local e teste de carga                  |
+
+## Verificacao obrigatoria de email
+
+Fluxo `email-code-v1`: somente a confirmação do código cria a conta e a sessão.
+Contas legadas continuam elegíveis, sem preencher datas históricas nem exigir
+campanha de confirmação. Antes de disponibilizar cadastros reais:
+
+1. Faça backup do Postgres e das chaves atuais em armazenamento protegido
+   (seção Backup). Não teste restauração sobre o volume de produção.
+2. Confira no painel Resend o domínio `microbates.com`, região `sa-east-1` e o
+   remetente autorizado (por exemplo, `Microbates <no-reply@microbates.com>`).
+   O domínio foi informado como verificado; isso não comprova entregabilidade.
+   Preserve os registros Hostinger existentes de DKIM, SPF, receiving e DMARC
+   (`p=none`, informado como not_started). Este rollout não modifica DNS/DMARC.
+3. Configure `RESEND_API_KEY`, `RESEND_FROM` e `APP_EMAIL_VERIFICATION_KEY` fora do
+   Git, em secret manager ou `.env` com modo 600. Gere a última com
+   `openssl rand -hex 32` (Base64 de 32 bytes também serve), independentemente de
+   `APP_HMAC_KEY`, chaves de dados e JWT. Nunca use os placeholders do exemplo,
+   imprima segredos, OTPs, tokens ou e-mails nos logs, nem publique a saída expandida
+   de `docker compose config`. O server falha sem as chaves obrigatórias; Compose
+   exige os três valores. A API key do Resend é emitida pelo painel, não pelo OpenSSL.
+4. Com cadastro bloqueado no proxy durante a janela, valide a configuração
+   privadamente e suba o server compatível. O migrator aplica
+   `0003_email_verification.sql` no startup: adiciona o flag de elegibilidade,
+   pendências e orçamento persistido, sem inventar `email_verified_at` legado.
+   Reaplicar o migrator preserva flags e datas.
+5. Disponibilize PWA e desktop com `verificationFlow:"email-code-v1"` antes de
+   liberar cadastro. Cliente antigo recebe `400 client_upgrade_required` ao criar
+   conta; login legado continua funcionando. `/health` sozinho não testa o mailer.
+6. Só com credenciais protegidas e autorização de envio, use uma caixa controlada:
+   receba o código, rejeite um errado, confirme o certo, confira
+   `email_verification_required=true` e `email_verified_at` não nulo, faça
+   login/logout/refresh. Confira também reenvio/cooldown e que não há sessão antes
+   da prova. Isso consome orçamento de envio; não use endereços de terceiros.
+
+**Rollback de emergência:** bloqueie cadastro no proxy ou mantenha a API de
+verificação enquanto corrige o binário. Não restaure versão que aceite cadastro
+sem prova, não remova flags/migração para contornar o fluxo, nem transforme pendências
+em contas manualmente. Backups e migração de dados requerem procedimento próprio.
+Trocar/perder `APP_EMAIL_VERIFICATION_KEY` invalida códigos pendentes, mas não
+desverifica contas confirmadas; mantenha a chave estável entre réplicas/restarts.
+Perder chaves de dados/HMAC tem as consequências de recuperação descritas abaixo.
+
+Limpeza de pendências/orçamentos expirados roda a cada 10 minutos e encerra com
+o processo. Observe falhas sem registrar conteúdo sensível; `delivery=failed` ou
+`unknown` no cliente não deve ser anunciado como entregue. Não há endpoint público
+de leitura do código nem bypass de verificação.
+
+**Aceitação local:** recorder/stub HTTP e `?mock=1` validam integração automatizada,
+nunca entregabilidade. Sem smoke autorizado em caixa controlada, o status correto é:
+**integração automatizada validada; entregabilidade real pendente**.
+Este documento não autoriza deploy, DNS, publicação nem envio real.
 
 ## 1. Conta Oracle Cloud
 
@@ -142,8 +198,12 @@ sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
 sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 32)|" .env
 sed -i "s|^APP_HMAC_KEY=.*|APP_HMAC_KEY=$(openssl rand -base64 32)|" .env
 sed -i "s|^APP_DATA_KEY_V1=.*|APP_DATA_KEY_V1=$(openssl rand -base64 32)|" .env
+sed -i "s|^APP_EMAIL_VERIFICATION_KEY=.*|APP_EMAIL_VERIFICATION_KEY=$(openssl rand -hex 32)|" .env
 chmod 600 .env
 ```
+
+Antes de subir, preencha `RESEND_API_KEY` e `RESEND_FROM` por um canal protegido e
+siga a janela de cadastro do runbook acima; os placeholders não enviam e-mail.
 
 > `POSTGRES_PASSWORD` usa `-hex`, não `-base64`: o compose interpola essa senha sem
 > escapar dentro da `DATABASE_URL` (`postgres://sheeshcord:<senha>@...`), e `-base64` pode

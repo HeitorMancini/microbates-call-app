@@ -5,10 +5,10 @@ use std::net::SocketAddr;
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Method, Request, StatusCode};
-use axum::Router;
 use base64::Engine;
 use chat_store::keyring::Keyring;
 use common::test_pool;
+use common::TestApp;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use server::{build_app, AppState, Config, Hub, Limiter};
@@ -37,26 +37,33 @@ fn test_config() -> Config {
     map.insert("LIVEKIT_API_KEY", "devkey");
     map.insert("LIVEKIT_API_SECRET", "devsecretdevsecretdevsecretdevsecret");
     map.insert("LIVEKIT_URL", "ws://127.0.0.1:7880");
+    map.insert("RESEND_API_KEY", common::TEST_RESEND_API_KEY);
     map.insert("PUBLIC_APP_URL", "https://chat.example.test");
     Config::from_lookup(move |name| map.get(name).map(|v| (*v).to_owned()))
         .expect("config should load")
 }
 
-fn app(pool: PgPool) -> Router {
+fn app(pool: PgPool) -> TestApp {
+    let mailer = std::sync::Arc::new(common::RecordingEmailSender::default());
     let state = AppState {
         pool,
         keyring: test_keyring(),
+        verification_key: common::test_verification_key(),
+        email_sender: mailer.clone(),
         config: test_config(),
         hub: Hub::default(),
         limiter: Limiter::new(),
         avatar_store: common::test_avatar_store(),
         presence: server::presence::PresenceCache::default(),
     };
-    build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))))
+    (
+        build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0)))),
+        mailer,
+    )
 }
 
-async fn send(app: Router, req: Request<Body>) -> (StatusCode, Value) {
-    let res = app.oneshot(req).await.unwrap();
+async fn send(app: TestApp, req: Request<Body>) -> (StatusCode, Value) {
+    let res = app.0.oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -93,24 +100,16 @@ fn authed_delete(uri: &str, token: &str) -> Request<Body> {
     authed_req(Method::DELETE, uri, token, None)
 }
 
-fn post(uri: &str, body: Value) -> Request<Body> {
-    Request::builder()
-        .method(Method::POST)
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap()
-}
-
 /// Registers a fresh account and returns `(access_token, user_id)`.
-async fn register(app: Router, username: &str) -> (String, Uuid) {
-    let body = json!({
-        "username": username,
-        "email": format!("{username}@example.com"),
-        "password": "hunter222",
-    });
-    let (status, resp) = send(app, post("/auth/register", body)).await;
-    assert_eq!(status, StatusCode::OK, "register {username}: {resp}");
+async fn register(app: TestApp, username: &str) -> (String, Uuid) {
+    let resp = common::register_verified(
+        &app.0,
+        &app.1,
+        username,
+        &format!("{username}@example.com"),
+        "hunter222",
+    )
+    .await;
     let access_token = resp["accessToken"].as_str().unwrap().to_owned();
     let user_id = Uuid::parse_str(resp["user"]["id"].as_str().unwrap()).unwrap();
     (access_token, user_id)

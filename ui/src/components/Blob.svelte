@@ -47,7 +47,8 @@
   }
   const soltar = () => clearTimeout(toqueLongo);
 
-  const svg = $derived(blobatar(participant.name));
+  const nomeBlob = $derived(auth?.user && (participant.isLocal || participant.id === auth.user.id) ? auth.user.username : participant.name);
+  const svg = $derived(blobatar(nomeBlob));
   const destaque = $derived(destaqueDe(corDoBlob(svg)));
   const cores = $derived([tom(destaque, 0.08, 0.9), destaque.cor, tom(destaque, -0.08, 1), tom(destaque, 0.15, 0.6)]);
   const description = $derived(
@@ -118,10 +119,10 @@
       ></span>
       {#if auth && avatarKey}
         <span class="foto">
-          <Avatar {auth} userId={participant.id} nome={participant.name} {avatarKey} tamanho={pequeno ? 46 : 96} />
+          <Avatar {auth} userId={participant.id} nome={nomeBlob} {avatarKey} tamanho={pequeno ? 46 : 96} />
         </span>
       {:else}
-        <Blobatar class="imagem" name={participant.name} animate="always" />
+        <Blobatar class="imagem" name={nomeBlob} animate="always" />
       {/if}
       {#if participant.muted}
         <span class="selo selo-mudo"><Icon name="mic-off" size={pequeno ? 10 : 14} /></span>

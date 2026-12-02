@@ -55,6 +55,9 @@ services:
       # crates/chat-store/README.md).
       APP_HMAC_KEY: ${APP_HMAC_KEY:?defina APP_HMAC_KEY no .env}
       APP_DATA_KEY_V1: ${APP_DATA_KEY_V1:?defina APP_DATA_KEY_V1 no .env}
+      APP_EMAIL_VERIFICATION_KEY: ${APP_EMAIL_VERIFICATION_KEY:?defina APP_EMAIL_VERIFICATION_KEY no .env}
+      RESEND_API_KEY: ${RESEND_API_KEY:?defina RESEND_API_KEY no .env}
+      RESEND_FROM: ${RESEND_FROM:?defina RESEND_FROM no .env}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
       LIVEKIT_URL: wss://${DOMAIN:?defina DOMAIN no .env}
