@@ -104,7 +104,7 @@ export class AuthStore {
   #accessToken: string | null = null;
   #refreshing: Promise<string> | null = null;
   #restoreTimer: ReturnType<typeof setTimeout> | null = null;
-  #avatarUrls = new SvelteMap<string, string>();
+  #avatares = new SvelteMap<string, { url: string; blob: Blob }>();
   #sessionVersion = 0;
   #verificationToken: string | null = null;
 
@@ -358,8 +358,8 @@ export class AuthStore {
     this.#refreshing = null;
     writeStoredAccount(null);
     this.user = null;
-    for (const url of this.#avatarUrls.values()) URL.revokeObjectURL(url);
-    this.#avatarUrls.clear();
+    for (const { url } of this.#avatares.values()) URL.revokeObjectURL(url);
+    this.#avatares.clear();
   }
 
   /** Devolve um access token válido, atualizando-o quando faltam menos de 60s (ou com
@@ -477,10 +477,20 @@ export class AuthStore {
    * buscada com o Bearer do access token; cacheada por `userId+key`, `null` sem chave ou
    * 404 do servidor. Revogada em `signOut`. */
   async avatarUrl(userId: string, key: string | null): Promise<string | null> {
+    return (await this.#avatar(userId, key))?.url ?? null;
+  }
+
+  /** A janela auxiliar cria sua própria URL a partir dos mesmos bytes cacheados. */
+  async avatarBlob(userId: string, key: string | null): Promise<Blob | null> {
+    return (await this.#avatar(userId, key))?.blob ?? null;
+  }
+
+  async #avatar(userId: string, key: string | null) {
     if (!key) return null;
     const cacheKey = `${userId}:${key}`;
-    const cached = this.#avatarUrls.get(cacheKey);
+    const cached = this.#avatares.get(cacheKey);
     if (cached) return cached;
+    const sessao = this.#sessionVersion;
     const token = await this.accessToken();
     const blob = await requestBytes(
       this.#fetch,
@@ -488,10 +498,10 @@ export class AuthStore {
       `/users/${userId}/avatar?v=${encodeURIComponent(key)}`,
       token,
     );
-    if (!blob) return null;
-    const url = URL.createObjectURL(blob);
-    this.#avatarUrls.set(cacheKey, url);
-    return url;
+    if (!blob || sessao !== this.#sessionVersion) return null;
+    const pronto = this.#avatares.get(cacheKey) ?? { url: URL.createObjectURL(blob), blob };
+    this.#avatares.set(cacheKey, pronto);
+    return pronto;
   }
 
   /** Base HTTP do servidor de contas, exposta para quem precise montar uma URL própria. */

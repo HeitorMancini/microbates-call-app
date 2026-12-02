@@ -1,10 +1,15 @@
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createMockBackend } from '../lib/mock';
 import { RoomStore } from '../lib/room.svelte';
 import type { Call, Roda } from '../lib/types';
 import ControlBar from './ControlBar.svelte';
+
+vi.stubGlobal('ResizeObserver', class {
+  observe() {}
+  disconnect() {}
+});
 
 const roda: Roda = {
   id: 'roda-1',

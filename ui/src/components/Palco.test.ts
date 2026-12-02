@@ -53,7 +53,7 @@ describe('Palco', () => {
     expect(first).toHaveAttribute('style', expect.stringContaining('translate(calc(430px - 50%), 298px)'));
   });
 
-  it('alguém compartilha → modo palco; Roda → tela pequena; clicar na tela → palco', async () => {
+  it('alguém compartilha → roda; clicar na tela → palco', async () => {
     const user = userEvent.setup();
     const { rerender } = render(Palco, {
       participants: [p({ name: 'Ana', isLocal: true }), p({ name: 'Bia' }), p({ name: 'Caio' })],
@@ -66,34 +66,27 @@ describe('Palco', () => {
     });
 
     const tela = screen.getByTestId('palco-tela');
-    expect(tela).not.toHaveClass('pequena');
-    const blobs = screen.getAllByTestId('participante');
-    expect(blobs.every((b) => b.getAttribute('data-pequeno') === 'true')).toBe(true);
-
-    await user.click(screen.getByRole('button', { name: 'Roda' }));
     expect(tela).toHaveClass('pequena');
     expect(screen.getAllByTestId('participante').every((b) => b.getAttribute('data-pequeno') === 'false')).toBe(true);
 
     await user.click(tela);
     expect(tela).not.toHaveClass('pequena');
+    expect(screen.getAllByTestId('participante').every((b) => b.getAttribute('data-pequeno') === 'true')).toBe(true);
   });
 
-  it('roda → "Ampliar tela" alcançável por teclado volta ao palco', async () => {
-    const user = userEvent.setup();
-    render(Palco, {
+  it('mudar a visão pelo card de controles mantém o mesmo visualizador', async () => {
+    const { rerender } = render(Palco, {
       participants: [p({ name: 'Ana', isLocal: true }), p({ name: 'Bia', sharingScreen: true }), p({ name: 'Caio' })],
       backend,
     });
 
-    await user.click(screen.getByRole('button', { name: 'Roda' }));
     const tela = screen.getByTestId('palco-tela');
+    const video = screen.getByTestId('screen-video');
     expect(tela).toHaveClass('pequena');
 
-    const ampliar = screen.getByRole('button', { name: 'Ampliar tela' });
-    ampliar.focus();
-    await user.keyboard('{Enter}');
+    await rerender({ modo: 'palco' });
     expect(tela).not.toHaveClass('pequena');
-    expect(screen.queryByRole('button', { name: 'Ampliar tela' })).toBeNull();
+    expect(screen.getByTestId('screen-video')).toBe(video);
   });
 
   it('clicar no AO VIVO troca a tela assistida', async () => {
@@ -112,7 +105,7 @@ describe('Palco', () => {
     expect(screen.getByRole('heading', { name: 'Tela de Caio' })).toBeInTheDocument();
   });
 
-  it('quem você assiste para → cai para quem ainda compartilha; último para → roda sem tela; novo compartilhamento abre no palco', async () => {
+  it('quem você assiste para → cai para quem ainda compartilha; novo compartilhamento abre na roda', async () => {
     const { rerender } = render(Palco, {
       participants: [
         p({ name: 'Ana', isLocal: true }),
@@ -160,7 +153,7 @@ describe('Palco', () => {
       ],
       backend,
     });
-    expect(screen.getByTestId('palco-tela')).not.toHaveClass('pequena');
+    expect(screen.getByTestId('palco-tela')).toHaveClass('pequena');
   });
 
   it('botão direito abre o ajuste de volume e clicar no escuro fecha', async () => {

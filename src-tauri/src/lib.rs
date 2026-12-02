@@ -6,6 +6,7 @@ pub mod model;
 pub mod room;
 pub mod update;
 mod window_bounds;
+mod aux_windows;
 
 use std::sync::Arc;
 
@@ -231,6 +232,7 @@ fn desligar_autofill(_janela: &tauri::WebviewWindow) {}
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(aux_windows::evento)
         .setup(|app| {
             app.manage(update::UpdateService::new());
             if !cfg!(debug_assertions) {
@@ -251,6 +253,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            aux_windows::auxiliar,
             window_bounds::set_window_bounds,
             join_room,
             update_access_token,

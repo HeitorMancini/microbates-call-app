@@ -17,6 +17,7 @@
     | 'phone-leave'
     | 'chat'
     | 'chevron-down'
+    | 'user-plus'
     | 'shuffle';
 </script>
 
@@ -85,6 +86,9 @@
     <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
   {:else if name === 'chevron-down'}
     <path d="m6 9 6 6 6-6" />
+  {:else if name === 'user-plus'}
+    <circle cx="9" cy="7" r="3.5" />
+    <path d="M2.5 20v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4v2M19 8v6m-3-3h6" />
   {:else if name === 'shuffle'}
     <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
   {/if}

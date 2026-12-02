@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { tick, type Snippet } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import type { AuthStore } from '../lib/auth.svelte';
   import type { ChatStore } from '../lib/chat.svelte';
   import { arrastavel } from '../lib/janela';
@@ -20,6 +23,7 @@
   let {
     auth, rodas, presence, store, chat, preferencias = preferenciasInterface,
     aviso = $bindable(null), modoVisivel = preferencias.modo, onentrar, onchat, onvoltar, onmaximizar,
+    callExpandida = false, callIntegrada, onconfiguracoes,
   }: {
     auth: AuthStore;
     rodas: RodaStore;
@@ -29,6 +33,9 @@
     preferencias?: PreferenciasInterface;
     modoVisivel?: ModoInterface;
     onmaximizar?: () => void;
+    callExpandida?: boolean;
+    callIntegrada?: Snippet;
+    onconfiguracoes?: () => void;
     aviso?: string | null;
     onentrar: (roda: Roda, call: Call) => void;
     onchat?: (roda: Roda) => void;
@@ -40,11 +47,33 @@
   let configuracoes = $state(false);
   let usandoConvite = $state(false);
   let recarregando = $state(false);
+  let painelCall: HTMLElement | undefined = $state();
+  let voltar: HTMLButtonElement | undefined = $state();
+  let tituloRodas: HTMLHeadingElement | undefined = $state();
+  let estavaExpandida = false;
   let peekId = $state<string | null>(null);
   const peekRoda = $derived(rodas.rodas.find((r) => r.id === peekId) ?? null);
   const callAtualId = $derived(store.presente ? (store.call?.id ?? null) : null);
 
   $effect(() => presence.watchAll());
+
+  $effect(() => {
+    const aberta = callExpandida;
+    const recolhendo = estavaExpandida && !aberta;
+    estavaExpandida = aberta;
+    if (aberta || recolhendo) {
+      void tick().then(() => {
+        if (aberta !== callExpandida) return;
+        if (aberta) painelCall?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+        else (voltar ?? tituloRodas)?.focus({ preventScroll: true });
+      });
+    }
+  });
+
+  function abrirConfiguracoes() {
+    if (onconfiguracoes) onconfiguracoes();
+    else configuracoes = true;
+  }
 
   function fecharChat(mensagem?: string) {
     chatRoda = null;
@@ -73,11 +102,13 @@
     </div>
   </header>
 
+  <div class="home-conteudo" class:recolhido={callExpandida} inert={callExpandida} aria-hidden={callExpandida}>
   {#if store.presente && store.roda && store.call}
-    <div class="em-call" role="region" aria-label="Em call">
+    <div class="em-call" role="region" aria-label="Em call"
+      out:fade={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
       <span class="em-call-texto"><span class="ponto" aria-hidden="true"></span>Em call: {store.roda.name} · {store.call.name}</span>
       <span class="em-call-acoes">
-        <button type="button" class="botao" onclick={onvoltar}>Voltar</button>
+        <button type="button" class="botao" bind:this={voltar} onclick={onvoltar}>Voltar</button>
         <button type="button" class="botao sair" onclick={() => store.leave()}>Sair</button>
       </span>
     </div>
@@ -99,13 +130,13 @@
   {:else}
     <div class="corpo">
       <section class="lateral" aria-label="Seu perfil">
-        <PerfilPainel {auth} onconfiguracoes={() => (configuracoes = true)} />
+        <PerfilPainel {auth} onconfiguracoes={abrirConfiguracoes} />
       </section>
       <main class="principal" aria-labelledby="titulo-rodas">
         <div class="cabecalho">
           <div>
             <div class="titulo">
-              <h1 id="titulo-rodas">Suas rodas</h1>
+              <h1 id="titulo-rodas" tabindex="-1" bind:this={tituloRodas}>Suas rodas</h1>
               <span class="quantidade" aria-label="Quantidade de rodas">{rodas.rodas.length}</span>
             </div>
             <p>Encontre seus amigos. A conversa é de vocês.</p>
@@ -159,6 +190,15 @@
       </main>
     </div>
   {/if}
+  </div>
+  {#if callExpandida && callIntegrada}
+    <section class="call-integrada" aria-label="Roda de conversa" bind:this={painelCall}
+      transition:fade={{ duration: prefersReducedMotion.current ? 0 : 220 }}
+      onintrostart={(e) => e.currentTarget.removeAttribute('aria-hidden')}
+      onoutrostart={(e) => e.currentTarget.setAttribute('aria-hidden', 'true')}>
+      {@render callIntegrada()}
+    </section>
+  {/if}
 </div>
 
 <CriarRoda {rodas} bind:open={criando} />
@@ -173,6 +213,9 @@
 
 <style>
   .home { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; }
+  .home-conteudo { flex: 1; min-height: 0; display: flex; flex-direction: column; transition: opacity 220ms ease; }
+  .home-conteudo.recolhido { opacity: 0; }
+  .call-integrada { position: absolute; inset: 56px 0 0; z-index: 2; background: rgb(11 11 13 / 0.23); }
   .barra { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 calc(20px + var(--espaco-controles)) 0 28px; border-bottom: 1px solid #ffffff0e; }
   .marca { display: flex; align-items: center; gap: 1px; color: var(--color-nevoa); font-size: 15px; font-weight: 700; }
   .barra-acoes { display: flex; align-items: center; gap: 8px; }

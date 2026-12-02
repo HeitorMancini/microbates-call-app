@@ -7,14 +7,12 @@
     backend,
     sharer,
     pequena,
-    onroda,
-    onampliar,
+    onalternar,
   }: {
     backend: Backend;
     sharer: Participant;
     pequena: boolean;
-    onroda: () => void;
-    onampliar?: () => void;
+    onalternar?: () => void;
   } = $props();
 
   // Só o id: `sharer` é recriado a cada fala/mute e não pode religar o vídeo.
@@ -27,11 +25,17 @@
   let message = $state('');
   let stats = $state<VideoStats | null>(null);
   let fullscreen = $state(false);
+  let proporcao = $state(16 / 9);
 
   // Travada, a última imagem continua visível com um aviso por cima.
   const hasFrame = $derived(status === 'playing' || status === 'stalled');
   const resolution = $derived(stats ? `${stats.width}×${stats.height}` : '');
   const detail = $derived(stats ? `${stats.fps} fps · ${(stats.bitrateKbps / 1000).toFixed(1)} Mbps` : '');
+  const mostraDados = $derived(!!stats && hasFrame && !pequena);
+
+  function medirVideo() {
+    if (video?.videoWidth && video.videoHeight) proporcao = video.videoWidth / video.videoHeight;
+  }
 
   $effect(() => {
     let disposed = false;
@@ -60,6 +64,7 @@
     status = 'connecting';
     message = '';
     stats = null;
+    proporcao = 16 / 9;
     return session.watch(id, video, (u) => {
       status = u.status;
       message = u.message ?? '';
@@ -93,8 +98,10 @@
 
 <svelte:document onfullscreenchange={() => (fullscreen = !!document.fullscreenElement && document.fullscreenElement === frame)} />
 
-<section class="visor" aria-labelledby="visor-titulo">
+<section class="visor" class:com-dados={mostraDados} aria-labelledby="visor-titulo"
+  style:--proporcao={stats?.width && stats.height ? stats.width / stats.height : proporcao}>
   <h2 id="visor-titulo" class="sr-only">{sharer.isLocal ? 'Sua tela' : `Tela de ${sharer.name}`}</h2>
+  <div class="quadro">
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
@@ -102,6 +109,7 @@
     class:cheia={fullscreen}
     class:pequena
     bind:this={frame}
+    data-obstaculo-controles
     tabindex={pequena ? -1 : 0}
     role="region"
     aria-label={pequena ? 'Transmissão de tela' : 'Transmissão de tela. Tecle F para tela cheia.'}
@@ -112,6 +120,8 @@
       bind:this={video}
       class:visivel={hasFrame}
       data-testid="screen-video"
+      onloadedmetadata={medirVideo}
+      onresize={medirVideo}
       aria-hidden="true"
       autoplay
       muted
@@ -131,13 +141,15 @@
       <p class="espera aviso" role="status">{message}</p>
     {/if}
 
-    {#if !pequena}
-      <button type="button" class="botao roda" onclick={() => onroda()}>
-        <Icon name="roda" size={16} />
-        Roda
+    {#if onalternar && !fullscreen}
+      <button type="button" class="botao icone alternar" onclick={onalternar}
+        aria-label={pequena ? 'Ampliar tela' : 'Voltar à roda'}
+        title={pequena ? 'Ampliar tela' : 'Voltar à roda'}>
+        <Icon name={pequena ? 'expand' : 'roda'} size={18} />
       </button>
+    {/if}
+    {#if !pequena}
       <div class="controles">
-        {#if resolution && hasFrame}<span class="resolucao">{resolution}{detail ? ` · ${detail}` : ''}</span>{/if}
         <button
           type="button"
           class="botao icone"
@@ -148,22 +160,31 @@
           <Icon name={fullscreen ? 'shrink' : 'expand'} size={20} />
         </button>
       </div>
-    {:else}
-      <!-- Pequena (roda): clicar na tela já amplia (ver Palco), mas teclado e
-           leitor de tela precisam de um botão de verdade para a mesma ação. -->
-      <button type="button" class="botao ampliar" onclick={() => onampliar?.()}>
-        <Icon name="expand" size={16} />
-        Ampliar tela
-      </button>
     {/if}
+  </div>
+  {#if mostraDados}
+    <p class="resolucao">{resolution} · {detail}</p>
+  {/if}
   </div>
 </section>
 
 <style>
   .visor {
     display: grid;
+    place-items: center;
+    container-type: size;
     min-height: 0;
     height: 100%;
+  }
+
+  .quadro {
+    display: grid;
+    width: min(100cqw, calc(100cqh * var(--proporcao)));
+    max-width: 100%;
+  }
+
+  .com-dados .quadro {
+    width: min(100cqw, calc(max(0px, 100cqh - 16px) * var(--proporcao)));
   }
 
   .moldura {
@@ -171,14 +192,12 @@
     display: grid;
     place-items: center;
     min-height: 0;
-    height: 100%;
-    border-radius: var(--radius-painel);
-    background: #071013;
-    overflow: hidden;
+    aspect-ratio: var(--proporcao);
+    pointer-events: auto;
   }
 
   .moldura.cheia {
-    border-radius: 0;
+    aspect-ratio: auto;
     background: #000;
   }
 
@@ -199,6 +218,10 @@
   .espera {
     position: absolute;
     margin: 0;
+    padding: 4px 8px;
+    text-align: center;
+    border-radius: 6px;
+    background: rgb(15 26 30 / 0.85);
     color: var(--color-nevoa);
   }
 
@@ -212,38 +235,6 @@
     background: rgb(15 26 30 / 0.85);
   }
 
-  .roda {
-    position: absolute;
-    top: 0.75rem;
-    right: 0.75rem;
-    background: rgb(15 26 30 / 0.85);
-  }
-
-  /* Cobre a moldura inteira: clique em qualquer ponto da tela pequena amplia
-     (igual ao clique no div do Palco), e fica alcançável por teclado/leitor
-     de tela como um botão de verdade, não só o clique do mouse. */
-  .ampliar {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    gap: 0.2rem;
-    border: none;
-    background: transparent;
-    color: #fff;
-    font-size: 0.65rem;
-    font-weight: 600;
-    text-shadow: 0 1px 4px rgb(0 0 0 / 0.6);
-    opacity: 0;
-    transition: opacity 160ms ease;
-  }
-
-  .moldura:hover .ampliar,
-  .moldura:focus-within .ampliar {
-    opacity: 1;
-    background: rgb(7 16 19 / 0.35);
-  }
-
   .controles {
     position: absolute;
     right: 0.75rem;
@@ -255,16 +246,20 @@
     transition: opacity 160ms ease;
   }
 
+  .alternar { position: absolute; top: 6px; right: 6px; }
+  .pequena .alternar { width: 34px; min-height: 34px; }
+
   .moldura:hover .controles,
   .moldura:focus-within .controles {
     opacity: 1;
   }
 
   .resolucao {
-    padding: 0.2rem 0.6rem;
-    border-radius: var(--radius-pill);
-    background: rgb(15 26 30 / 0.85);
-    font-size: 0.85rem;
+    margin: 0;
+    padding-top: 2px;
+    color: var(--color-nevoa);
+    font-size: 10px;
+    line-height: 14px;
     font-variant-numeric: tabular-nums;
   }
 
