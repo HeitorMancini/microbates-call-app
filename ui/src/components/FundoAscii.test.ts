@@ -23,7 +23,7 @@ beforeEach(() => {
     observe() {}
     disconnect() { desconectar(); }
   });
-  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, largura, altura));
+  vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, largura, altura));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     clearRect: limpar, drawImage: vi.fn(), fillText: vi.fn(),
   } as unknown as CanvasRenderingContext2D);
@@ -59,11 +59,13 @@ it('flush automático aplica a última medida ao terminar sem trocar seed ou cen
   const h = render(FundoAscii, { redimensionando: false });
   await tick();
   const canvas = h.container.querySelector('canvas')!;
-  await h.rerender({ redimensionando: true });
+  await h.rerender({ redimensionando: true, tamanho: { width: 960, height: 620 } });
+  expect(canvas.width).toBe(960);
+  expect(canvas.height).toBe(700);
   largura = 800;
   notificar();
   await vi.advanceTimersByTimeAsync(500);
-  expect(canvas.width).toBe(400);
+  expect(canvas.width).toBe(960);
   await h.rerender({ redimensionando: false });
   expect(canvas.width).toBe(800);
   expect(cena).toHaveBeenCalledTimes(1);

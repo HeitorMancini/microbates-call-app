@@ -157,6 +157,20 @@ describe('janela', () => {
     expect(limites()).toMatchObject({ width: 400, height: 700 });
   });
 
+  it('aplica a política direto quando a janela já tem o tamanho de destino', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const quadro = vi.spyOn(window, 'requestAnimationFrame');
+    try {
+      const { animarPara, configuracaoHome, TRANSICAO_INTERFACE } = await import('./janela');
+      const { alvo, opcoes } = configuracaoHome('expandida');
+      await animarPara(alvo, { ...opcoes, ...TRANSICAO_INTERFACE });
+      expect(quadro).not.toHaveBeenCalled();
+      expect(nativo.janela.setResizable).toHaveBeenLastCalledWith(true);
+    } finally {
+      quadro.mockRestore();
+    }
+  });
+
   it('sem monitor conserva o centro e o alvo lógico solicitado', async () => {
     const { currentMonitor } = await import('@tauri-apps/api/window');
     vi.mocked(currentMonitor).mockResolvedValueOnce(null);

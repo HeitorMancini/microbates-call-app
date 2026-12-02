@@ -1,22 +1,26 @@
 <script lang="ts">
   import { prepararCena, semente, type Desenhar } from '../lib/cenas/motor';
-  import { TAMANHO_SALA } from '../lib/janela';
+  import { TAMANHO_SALA, type Tamanho } from '../lib/janela';
   import { fundo } from '../lib/fundo.svelte';
 
   const CW = 6;
   const CH = 9;
 
-  let { escuro = false, redimensionando = false }: { escuro?: boolean; redimensionando?: boolean } = $props();
+  let { escuro = false, redimensionando = false, tamanho = null }: {
+    escuro?: boolean; redimensionando?: boolean; tamanho?: Tamanho | null;
+  } = $props();
+  let moldura = $state<HTMLDivElement>();
   let canvas = $state<HTMLCanvasElement>();
-  let controlarResize = $state<((ativo: boolean) => void) | null>(null);
+  let controlarResize = $state<((ativo: boolean, alvo: Tamanho | null) => void) | null>(null);
 
-  $effect(() => controlarResize?.(redimensionando));
+  $effect(() => controlarResize?.(redimensionando, tamanho));
 
   $effect(() => {
     const abertura = fundo.ligado ? fundo.abertura : null;
-    if (!canvas || !abertura) return;
+    if (!canvas || !moldura || !abertura) return;
     const { cena, seed } = abertura;
     const el = canvas;
+    const viewport = moldura;
     const ctx = el.getContext('2d');
     if (!ctx) return;
     const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -73,6 +77,8 @@
       }, t);
       const x0 = Math.floor((cols - visCols) / 2);
       const y0 = Math.floor((rows - visRows) / 2);
+      const esquerda = (el.width - cols * CW) / 2 + x0 * CW;
+      const topo = (el.height - rows * CH) / 2 + y0 * CH;
       for (let vy = 0; vy < visRows; vy++) {
         for (let vx = 0; vx < visCols; vx++) {
           const i = (y0 + vy) * cols + x0 + vx;
@@ -81,23 +87,25 @@
           const k = vy * visCols + vx;
           if (desenhados[k] === chave) continue;
           desenhados[k] = chave;
-          ctx.clearRect(vx * CW, vy * CH, CW, CH);
-          if (chave) ctx.drawImage(bitmap(ch, cores[i]), vx * CW, vy * CH);
+          const x = Math.floor(esquerda + vx * CW);
+          const y = Math.floor(topo + vy * CH);
+          ctx.clearRect(x, y, CW, CH);
+          if (chave) ctx.drawImage(bitmap(ch, cores[i]), x, y);
         }
       }
     }
 
-    function medir() {
-      const { width, height } = el.getBoundingClientRect();
-      const novaLargura = Math.max(1, Math.round(width));
-      const novaAltura = Math.max(1, Math.round(height));
+    function medir(alvo?: Tamanho) {
+      const { width, height } = viewport.getBoundingClientRect();
+      const novaLargura = Math.max(1, Math.round(width), alvo?.width ?? 0);
+      const novaAltura = Math.max(1, Math.round(height), alvo?.height ?? 0);
       if (el.width === novaLargura && el.height === novaAltura && desenhados.length) return;
       // Resolução 1:1 (sem escala por dpr): o fundo é decorativo e o custo de
       // pintar em tela cheia/maximizada era o que travava o app.
       el.width = novaLargura;
       el.height = novaAltura;
-      visCols = Math.min(cols, Math.ceil(width / CW));
-      visRows = Math.min(rows, Math.ceil(height / CH));
+      visCols = Math.min(cols, Math.ceil(novaLargura / CW) + 2);
+      visRows = Math.min(rows, Math.ceil(novaAltura / CH) + 2);
       desenhados = new Array(visCols * visRows).fill('\0');
       quadro();
     }
@@ -107,10 +115,13 @@
       medir();
     }
 
-    controlarResize = (ativo) => {
+    controlarResize = (ativo, alvo) => {
       const anterior = automatico;
       automatico = ativo;
-      if (ativo) clearTimeout(esperaResize);
+      if (ativo) {
+        clearTimeout(esperaResize);
+        if (alvo) medir(alvo);
+      }
       else if (anterior) consolidar();
     };
     const ro = new ResizeObserver((entradas) => {
@@ -120,7 +131,7 @@
       clearTimeout(esperaResize);
       if (!automatico) esperaResize = setTimeout(consolidar, 120);
     });
-    ro.observe(el);
+    ro.observe(viewport);
     medir();
 
     const timer = quieto
@@ -140,7 +151,7 @@
   });
 </script>
 
-<div class="fundo-ascii" aria-hidden="true">
+<div class="fundo-ascii" bind:this={moldura} aria-hidden="true">
   {#if fundo.ligado && fundo.abertura}
     <canvas bind:this={canvas}></canvas>
   {/if}
@@ -153,6 +164,7 @@
     inset: 0;
     z-index: 0;
     background: var(--color-breu);
+    overflow: hidden;
   }
 
   .veu {
@@ -169,9 +181,11 @@
   }
 
   canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    max-width: none;
     background: #060608;
   }
 </style>

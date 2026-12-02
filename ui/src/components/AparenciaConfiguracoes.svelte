@@ -8,7 +8,7 @@
   let { auth, preferencias }: { auth: AuthStore; preferencias: PreferenciasInterface } = $props();
 </script>
 
-<section class="aparencia" aria-label="Aparência">
+<section class="secao-configuracoes" aria-label="Aparência">
   <h3>Aparência</h3>
   <fieldset>
     <legend>Interface</legend>
@@ -41,8 +41,6 @@
 </section>
 
 <style>
-  .aparencia { display: grid; gap: 20px; margin-bottom: 24px; padding-bottom: 24px; border-bottom: 1px solid var(--color-trilho); }
-  h3 { margin: 0; color: var(--color-nevoa); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
   fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
   legend { margin-bottom: 8px; padding: 0; font-size: 14px; font-weight: 600; }
   .formatos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

@@ -54,6 +54,14 @@
     outline-offset: 3px;
   }
 
+  :is(
+    select, textarea, input:not([type]), input[type='text'], input[type='email'],
+    input[type='password'], input[type='search'], input[type='tel'], input[type='url'], input[type='number']
+  ):focus-visible {
+    outline-width: 1px;
+    outline-offset: -2px;
+  }
+
   button,
   select,
   input {

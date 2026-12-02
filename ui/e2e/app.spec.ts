@@ -220,37 +220,16 @@ test('assinatura: login e cadastro preservam campos e aumentam respiro', async (
   }
 });
 
-test('assinatura: segue a moldura compacta sem cobrir controles', async ({ page }, info) => {
+test('assinatura: não aparece na home compacta nem na chamada', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 760 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('sheeshcord:interface', 'compacta'));
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
-  const conferir = async (moldura: string) => {
-    await settleFiniteAnimations(page);
-    const medidas = await page.locator(moldura).evaluate((frame) => {
-      const r = frame.getBoundingClientRect();
-      const credito = frame.querySelector('.credito-microbates')!.getBoundingClientRect();
-      return {
-        centro: credito.left + credito.width / 2 - r.left - r.width / 2,
-        borda: r.bottom - credito.bottom,
-        livre: Array.from(frame.querySelectorAll('button, input, textarea')).every((el) => {
-          const b = el.getBoundingClientRect();
-          return b.width === 0 || b.height === 0 || b.bottom <= credito.top || b.top >= credito.bottom || b.right <= credito.left || b.left >= credito.right;
-        }),
-      };
-    });
-    expect(medidas.centro).toBeCloseTo(0, 0);
-    expect(medidas.borda).toBeGreaterThanOrEqual(8);
-    expect(medidas.borda).toBeLessThanOrEqual(10);
-    expect(medidas.livre).toBe(true);
-    await expect(page.locator('.credito-microbates')).toHaveCount(1);
-  };
-  await conferir('.janela-home');
-  await page.screenshot({ path: info.outputPath('assinatura-home.png') });
+  await expect(page.locator('.credito-microbates')).toHaveCount(0);
   await page.getByRole('button', { name: /^Roda Demo/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Geral' })).toBeVisible();
-  await conferir('.tela.sala');
+  await expect(page.locator('.credito-microbates')).toHaveCount(0);
 });
 
 test('tela de entrada por conta é acessível e valida o formulário', async ({ page }) => {
@@ -282,6 +261,9 @@ for (const viewport of [{ width: 320, height: 520 }, { width: 400, height: 700 }
     const dialog = page.getByRole('dialog');
     const conteudo = dialog.locator('.dialogo-conteudo');
     await expect(conteudo).toBeVisible();
+    for (const name of ['Aparência', 'Áudio', 'Sobre e atualizações']) {
+      await expect(dialog.getByRole('heading', { name, exact: true })).toBeVisible();
+    }
     await dialog.evaluate(async (element) => {
       await Promise.all(element.getAnimations().map((animation) => animation.finished));
     });
@@ -295,11 +277,20 @@ for (const viewport of [{ width: 320, height: 520 }, { width: 400, height: 700 }
     const scrollport = (await conteudo.boundingBox())!;
     expect(scrollport.y - modal.y).toBeGreaterThanOrEqual(16);
     expect(modal.y + modal.height - scrollport.y - scrollport.height).toBeGreaterThanOrEqual(16);
+    const bordaDireita = scrollport.x + scrollport.width;
+    const microfone = dialog.getByRole('combobox', { name: 'Microfone' });
+    const campo = (await microfone.boundingBox())!;
+    expect(modal.x + modal.width - bordaDireita).toBeCloseTo(9, 0);
+    expect(bordaDireita - campo.x - campo.width).toBeGreaterThanOrEqual(16);
     await page.mouse.click(modal.x + 8, modal.y + 8);
     await expect(dialog).toBeVisible();
     const pronto = dialog.getByRole('button', { name: 'Pronto', exact: true });
     for (let i = 0; i < 80 && !await pronto.evaluate((el) => el === document.activeElement); i++) {
       await page.keyboard.press('Tab');
+      if (await microfone.evaluate((el) => el === document.activeElement)) {
+        await expect(microfone).toHaveCSS('outline-width', '1px');
+        await expect(microfone).toHaveCSS('outline-offset', '-2px');
+      }
     }
     await expect(pronto).toBeFocused();
     await expect(pronto).toBeInViewport();
@@ -737,20 +728,25 @@ test.describe('aparência:', () => {
     await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     const intermediaria = await page.evaluate(async () => {
       const janela = document.querySelector('.janela-home')!;
+      const conteudo = janela.querySelector('.conteudo-home')!;
+      const dialogo = document.querySelector('dialog[open]')!;
       const inicial = janela.getBoundingClientRect().width;
       (document.querySelector('input[value="compacta"]') as HTMLInputElement).click();
       const inicio = performance.now();
-      return new Promise<number | null>((resolve) => {
+      return new Promise<{ conteudo: string; dialogo: string } | null>((resolve) => {
         function medir() {
           const width = janela.getBoundingClientRect().width;
-          if (width > 401 && width < inicial - 1) resolve(width);
-          else if (performance.now() - inicio > 1500) resolve(null);
+          if (width > 401 && width < inicial - 1) resolve({
+            conteudo: getComputedStyle(conteudo).opacity,
+            dialogo: getComputedStyle(dialogo).opacity,
+          });
+          else if (performance.now() - inicio > 4000) resolve(null);
           else requestAnimationFrame(medir);
         }
         requestAnimationFrame(medir);
       });
     });
-    expect(intermediaria).not.toBeNull();
+    expect(intermediaria).toEqual({ conteudo: '0', dialogo: '0' });
     await expect.poll(() => page.locator('.janela-home').evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(400);
     await page.getByRole('button', { name: 'Pronto' }).click();
     await page.reload();
@@ -937,6 +933,13 @@ test.describe('refinos:', () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await signIn(page);
     const avatar = page.getByTestId('perfil-avatar').locator('.avatar');
+    const lateral = (await page.getByRole('region', { name: 'Seu perfil' }).boundingBox())!;
+    const caixa = (await avatar.boundingBox())!;
+    expect(caixa.width).toBeGreaterThan(140);
+    expect(caixa.height).toBeCloseTo(caixa.width, 0);
+    expect(caixa.y - lateral.y).toBeCloseTo(28, 0);
+    expect(caixa.x - lateral.x).toBeCloseTo(28, 0);
+    expect(lateral.x + lateral.width - caixa.x - caixa.width).toBeCloseTo(29, 0); // Inclui a borda da sidebar.
     await expect(avatar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const corpo = avatar.locator('svg path').first();
     await expect(corpo).toBeVisible();

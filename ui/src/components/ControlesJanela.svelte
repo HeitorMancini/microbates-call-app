@@ -1,7 +1,9 @@
 <script lang="ts">
   import { alternarMaximizar, fechar, minimizar } from '../lib/janela';
 
-  let { maximizar = true, ancorado = false }: { maximizar?: boolean; ancorado?: boolean } = $props();
+  let {
+    maximizar = true, ancorado = false, onmaximizar = alternarMaximizar,
+  }: { maximizar?: boolean; ancorado?: boolean; onmaximizar?: () => void } = $props();
 </script>
 
 <div class="controles" class:ancorado>
@@ -9,7 +11,7 @@
     <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h6" /></svg>
   </button>
   {#if maximizar}
-    <button type="button" aria-label="Maximizar" onclick={alternarMaximizar}>
+    <button type="button" aria-label="Maximizar" onclick={onmaximizar}>
       <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="2" y="2" width="6" height="6" rx="1" /></svg>
     </button>
   {/if}

@@ -2,7 +2,7 @@
   import type { AuthStore } from '../lib/auth.svelte';
   import type { ChatStore } from '../lib/chat.svelte';
   import { arrastavel } from '../lib/janela';
-  import { preferenciasInterface, type PreferenciasInterface } from '../lib/preferencias-interface.svelte';
+  import { preferenciasInterface, type ModoInterface, type PreferenciasInterface } from '../lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from '../lib/rodas.svelte';
   import type { RoomStore } from '../lib/room.svelte';
   import type { Call, Roda } from '../lib/types';
@@ -19,7 +19,7 @@
 
   let {
     auth, rodas, presence, store, chat, preferencias = preferenciasInterface,
-    aviso = $bindable(null), onentrar, onchat, onvoltar,
+    aviso = $bindable(null), modoVisivel = preferencias.modo, onentrar, onchat, onvoltar, onmaximizar,
   }: {
     auth: AuthStore;
     rodas: RodaStore;
@@ -27,6 +27,8 @@
     store: RoomStore;
     chat: ChatStore;
     preferencias?: PreferenciasInterface;
+    modoVisivel?: ModoInterface;
+    onmaximizar?: () => void;
     aviso?: string | null;
     onentrar: (roda: Roda, call: Call) => void;
     onchat?: (roda: Roda) => void;
@@ -57,15 +59,15 @@
 </script>
 
 <div class="home" style:--espaco-controles={store.backend.kind === 'web' ? '0px' : '100px'}>
-  <header class="barra" use:arrastavel={{ maximizarComDuploClique: preferencias.modo === 'expandida' }}>
+  <header class="barra" use:arrastavel={{ maximizarComDuploClique: modoVisivel === 'expandida', onmaximizar }}>
     <span class="marca" role="img" aria-label="μChat"><LogoMicro tamanho={36} /></span>
     <div class="barra-acoes">
       <IndicadorAtualizacao {store} />
       <button type="button" class="modo-interface" role="switch" aria-label="Interface expandida"
-        aria-checked={preferencias.modo === 'expandida'}
-        title={preferencias.modo === 'expandida' ? 'Usar interface compacta' : 'Usar interface expandida'}
+        aria-checked={modoVisivel === 'expandida'}
+        title={modoVisivel === 'expandida' ? 'Usar interface compacta' : 'Usar interface expandida'}
         onclick={() => preferencias.setModo(preferencias.modo === 'expandida' ? 'compacta' : 'expandida')}>
-        <span class="modo-legenda" aria-hidden="true">{preferencias.modo === 'expandida' ? 'Expandida' : 'Compacta'}</span>
+        <span class="modo-legenda" aria-hidden="true">{modoVisivel === 'expandida' ? 'Expandida' : 'Compacta'}</span>
         <span class="trilho-modo" aria-hidden="true"><span class="indicador-modo"></span></span>
       </button>
     </div>
@@ -170,7 +172,7 @@
 {/if}
 
 <style>
-  .home { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; padding-bottom: 24px; box-sizing: border-box; }
+  .home { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; }
   .barra { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 calc(20px + var(--espaco-controles)) 0 28px; border-bottom: 1px solid #ffffff0e; }
   .marca { display: flex; align-items: center; gap: 1px; color: var(--color-nevoa); font-size: 15px; font-weight: 700; }
   .barra-acoes { display: flex; align-items: center; gap: 8px; }
@@ -182,7 +184,7 @@
   .modo-interface:hover .trilho-modo { outline: 1px solid var(--color-valvula-legivel); outline-offset: 3px; }
   @container (max-width: 600px) { .modo-legenda { display: none; } }
   .corpo { flex: 1; min-height: 0; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
-  .lateral { min-height: 0; min-width: 0; padding: 36px 24px 20px 28px; border-right: 1px solid #ffffff0e; }
+  .lateral { min-height: 0; min-width: 0; padding: 28px 28px 20px; border-right: 1px solid #ffffff0e; }
   .principal { min-width: 0; min-height: 0; overflow-y: auto; padding: 36px; }
   .cabecalho { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
   .titulo { display: flex; align-items: center; gap: 12px; }
@@ -212,7 +214,7 @@
   .sair:hover { color: var(--color-corte); }
   @container (max-width: 820px) {
     .corpo { grid-template-columns: 176px minmax(0, 1fr); }
-    .lateral { padding: 28px 16px 16px 20px; }
+    .lateral { padding-bottom: 16px; }
     .principal { padding: 28px 24px; }
     .cabecalho { flex-wrap: wrap; gap: 16px; }
   }
