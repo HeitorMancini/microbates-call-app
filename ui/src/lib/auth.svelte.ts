@@ -3,10 +3,12 @@
 // própria regra de segurança do plano exige aqui (refresh token só em `sheeshcord:conta`,
 // access token só em memória, avatar revogado no sign-out).
 
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteDate, SvelteMap } from 'svelte/reactivity';
 import { ApiError, errorMessageFrom as errorMessage, request, requestWithRawBody, requestBytes } from './serverApi';
 import { apiBase } from './servidor';
 import { DEFAULT_SERVER_URL, type AccountUser } from './types';
+import { parsePendingRegistration, type PendingRegistration, type VerificationChallenge,
+  type VerifyEmailOutcome, type ResendVerificationOutcome } from './email-verification';
 
 const CONTA_KEY = 'sheeshcord:conta';
 /** Config antiga (nome/senha da sala): removida ao iniciar, nunca mais lida. */
@@ -90,6 +92,9 @@ export class AuthStore {
   status = $state<AuthStatus>('checking');
   error = $state<string | null>(null);
   busy = $state(false);
+  pendingRegistration = $state<PendingRegistration | null>(null);
+  registrationStep = $state<'idle' | 'requesting' | 'code' | 'verifying' | 'resending'>('idle');
+  registrationError = $state<string | null>(null);
   /** Sobe a cada foto enviada: `AccountUser` não traz `avatarKey`, então é a chave de cache da própria foto. */
   avatarVersion = $state(0);
 
@@ -101,6 +106,7 @@ export class AuthStore {
   #restoreTimer: ReturnType<typeof setTimeout> | null = null;
   #avatarUrls = new SvelteMap<string, string>();
   #sessionVersion = 0;
+  #verificationToken: string | null = null;
 
   constructor(serverUrl: string = DEFAULT_SERVER_URL, fetchImpl: typeof fetch = (...a) => fetch(...a)) {
     this.serverUrl = serverUrl;
@@ -114,6 +120,7 @@ export class AuthStore {
   /** Lê `sheeshcord:conta` e tenta restaurar a sessão com um refresh; nunca reenvia senha.
    * Remove a config legada (`sheeshcord:entrada`) de qualquer jeito. */
   async restore(attempt = 0): Promise<void> {
+    const version = this.#sessionVersion;
     if (this.#restoreTimer) clearTimeout(this.#restoreTimer);
     this.#restoreTimer = null;
     try {
@@ -130,10 +137,14 @@ export class AuthStore {
     this.#account = stored;
     try {
       await this.#doRefresh();
-      await this.#loadMe();
+      if (version !== this.#sessionVersion) return;
+      const user = await this.#loadMe();
+      if (version !== this.#sessionVersion) return;
+      this.user = user;
       this.status = 'signedIn';
       this.error = null;
     } catch (err) {
+      if (version !== this.#sessionVersion) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         // Sessão inválida (normalmente já limpa por `#doRefresh`).
         this.#clearSession();
@@ -150,38 +161,177 @@ export class AuthStore {
   }
 
   async signUp(username: string, email: string, password: string): Promise<boolean> {
-    return this.#authenticate('/auth/register', { username, email, password });
+    if (this.busy) return false;
+    this.#clearSession();
+    const version = this.#sessionVersion;
+    this.status = 'signedOut';
+    this.busy = true;
+    this.error = null;
+    this.registrationStep = 'requesting';
+    try {
+      const response = await this.#req<VerificationChallenge>('/auth/register', {
+        method:'POST',body:{ username,email,password,verificationFlow:'email-code-v1' },
+      });
+      if (version !== this.#sessionVersion) return false;
+      const pending = parsePendingRegistration(response);
+      if (!pending || typeof response.verificationToken !== 'string' || !response.verificationToken) {
+        throw new Error('O servidor devolveu uma verificacao invalida.');
+      }
+      this.#verificationToken = response.verificationToken;
+      this.pendingRegistration = pending;
+      this.registrationStep = 'code';
+      return true;
+    } catch (error) {
+      if (version === this.#sessionVersion) {
+        this.registrationError = errorMessage(error);
+        this.error = this.registrationError;
+        this.registrationStep = 'idle';
+      }
+      return false;
+    } finally {
+      if (version === this.#sessionVersion) this.busy = false;
+    }
   }
 
   async signIn(email: string, password: string): Promise<boolean> {
+    this.cancelRegistration();
     return this.#authenticate('/auth/login', { email, password });
   }
 
   async #authenticate(path: string, body: unknown): Promise<boolean> {
-    this.#sessionVersion += 1;
+    const version = ++this.#sessionVersion;
     this.busy = true;
     this.error = null;
     try {
       const res = await this.#req<AuthResponse>(path, { method: 'POST', body });
-      const sessionId = decodeJwt(res.accessToken).sid;
-      if (!sessionId) throw new Error('O servidor devolveu um token de acesso inválido.');
-      this.#account = { sessionId, refreshToken: res.refreshToken };
-      writeStoredAccount(this.#account);
-      this.#accessToken = res.accessToken;
-      await this.#loadMe();
-      this.status = 'signedIn';
-      return true;
+      return await this.#acceptSession(res, version);
     } catch (err) {
-      this.error = errorMessage(err);
+      if (version === this.#sessionVersion) this.error = errorMessage(err);
       return false;
     } finally {
-      this.busy = false;
+      if (version === this.#sessionVersion) this.busy = false;
     }
   }
 
-  async #loadMe(): Promise<void> {
+  async #acceptSession(res: AuthResponse, version: number): Promise<boolean> {
+    if (version !== this.#sessionVersion) return false;
+    const sessionId = decodeJwt(res.accessToken).sid;
+    if (!sessionId || !res.refreshToken) throw new Error('O servidor devolveu uma sessao invalida.');
+    const user = await this.#req<AccountUser>('/me', { token: res.accessToken });
+    if (version !== this.#sessionVersion) return false;
+    this.#account = { sessionId, refreshToken: res.refreshToken };
+    this.#accessToken = res.accessToken;
+    this.user = user;
+    writeStoredAccount(this.#account);
+    this.#resetRegistration();
+    this.status = 'signedIn';
+    return true;
+  }
+
+  #resetRegistration() {
+    this.#verificationToken = null;
+    this.pendingRegistration = null;
+    this.registrationStep = 'idle';
+    this.registrationError = null;
+  }
+
+  cancelRegistration(): void {
+    this.#sessionVersion += 1;
+    this.#resetRegistration();
+    this.busy = false;
+    this.error = null;
+  }
+
+  #recoverChallenge(error: unknown) {
+    if (!(error instanceof ApiError) || error.code !== 'verification_superseded') return;
+    const next = parsePendingRegistration(error.challenge);
+    const current = this.pendingRegistration;
+    if (next && current && next.verificationId === current.verificationId && next.generation >= current.generation) {
+      this.pendingRegistration = next;
+    }
+  }
+
+  #registrationFailure(error: unknown, confirmed = false): Exclude<VerifyEmailOutcome, 'signedIn'> {
+    if (confirmed || (error instanceof ApiError && error.code === 'verification_consumed')) {
+      this.#resetRegistration();
+      this.registrationError = this.error = 'Conta confirmada. Entre com sua senha.';
+      return 'loginRequired';
+    }
+    if (error instanceof ApiError && (error.code === 'registration_expired' || error.code === 'verification_locked')) {
+      this.#resetRegistration();
+      this.registrationError = this.error = errorMessage(error);
+      return 'restartRequired';
+    }
+    this.#recoverChallenge(error);
+    this.registrationError = errorMessage(error);
+    if (error instanceof ApiError && error.retryAfterSeconds && this.pendingRegistration) {
+      this.pendingRegistration = {
+        ...this.pendingRegistration,
+        resendAvailableAt:new SvelteDate(Math.max(Date.parse(this.pendingRegistration.resendAvailableAt),
+          Date.now() + error.retryAfterSeconds * 1000)).toISOString(),
+      };
+    }
+    return 'retry';
+  }
+
+  async verifyEmail(code: string): Promise<VerifyEmailOutcome> {
+    if (this.registrationStep !== 'code' || !this.pendingRegistration || !this.#verificationToken) return 'retry';
+    const version = this.#sessionVersion;
+    const { verificationId, generation } = this.pendingRegistration;
+    this.registrationStep = 'verifying';
+    this.busy = true;
+    this.registrationError = null;
+    let confirmed = false;
+    try {
+      const response = await this.#req<AuthResponse>('/auth/email-verification/verify', { method:'POST',body:{
+        verificationId, generation, verificationToken:this.#verificationToken, code,
+      } });
+      if (version !== this.#sessionVersion) return 'retry';
+      confirmed = true;
+      return await this.#acceptSession(response, version) ? 'signedIn' : 'retry';
+    } catch (error) {
+      return version === this.#sessionVersion ? this.#registrationFailure(error, confirmed) : 'retry';
+    } finally {
+      if (version === this.#sessionVersion) {
+        this.busy = false;
+        if (this.pendingRegistration) this.registrationStep = 'code';
+      }
+    }
+  }
+
+  async resendVerification(): Promise<ResendVerificationOutcome> {
+    if (this.registrationStep !== 'code' || !this.pendingRegistration || !this.#verificationToken) return 'retry';
+    const version = this.#sessionVersion;
+    const current = this.pendingRegistration;
+    this.registrationStep = 'resending';
+    this.busy = true;
+    this.registrationError = null;
+    try {
+      const response = await this.#req<PendingRegistration>('/auth/email-verification/resend', { method:'POST',body:{
+        verificationId:current.verificationId, generation:current.generation, verificationToken:this.#verificationToken,
+      } });
+      if (version !== this.#sessionVersion) return 'retry';
+      const next = parsePendingRegistration(response);
+      if (!next || next.verificationId !== current.verificationId || next.generation < current.generation) {
+        throw new Error('O servidor devolveu uma verificacao invalida.');
+      }
+      this.pendingRegistration = next;
+      return 'ready';
+    } catch (error) {
+      if (version !== this.#sessionVersion) return 'retry';
+      const outcome = this.#registrationFailure(error);
+      return outcome === 'loginRequired' ? 'restartRequired' : outcome;
+    } finally {
+      if (version === this.#sessionVersion) {
+        this.busy = false;
+        if (this.pendingRegistration) this.registrationStep = 'code';
+      }
+    }
+  }
+
+  async #loadMe(): Promise<AccountUser> {
     const token = await this.accessToken();
-    this.user = await this.#req<AccountUser>('/me', { token });
+    return this.#req<AccountUser>('/me', { token });
   }
 
   async signOut(): Promise<void> {
@@ -199,11 +349,13 @@ export class AuthStore {
 
   #clearSession() {
     this.#sessionVersion += 1;
+    this.#resetRegistration();
     this.busy = false;
     if (this.#restoreTimer) clearTimeout(this.#restoreTimer);
     this.#restoreTimer = null;
     this.#account = null;
     this.#accessToken = null;
+    this.#refreshing = null;
     writeStoredAccount(null);
     this.user = null;
     for (const url of this.#avatarUrls.values()) URL.revokeObjectURL(url);
@@ -221,13 +373,17 @@ export class AuthStore {
     };
     if (!forceRefresh && !expiringSoon()) return this.#accessToken!;
 
-    this.#refreshing ??= this.#doRefresh().finally(() => {
-      this.#refreshing = null;
-    });
+    if (!this.#refreshing) {
+      const refreshing = this.#doRefresh().finally(() => {
+        if (this.#refreshing === refreshing) this.#refreshing = null;
+      });
+      this.#refreshing = refreshing;
+    }
     return this.#refreshing;
   }
 
   async #doRefresh(): Promise<string> {
+    const version = this.#sessionVersion;
     if (!this.#account) {
       this.status = 'signedOut';
       throw new Error('Sem sessão para atualizar.');
@@ -236,6 +392,7 @@ export class AuthStore {
       // Serializa entre abas: a rotação do refresh token é de uso único e reutilizar o
       // antigo revoga a sessão em todas as abas.
       return await withRefreshLock(async () => {
+        if (version !== this.#sessionVersion) throw new Error('Sessao alterada.');
         // Outra aba pode ter rotacionado o token enquanto esperávamos o lock.
         const stored = readStoredAccount();
         if (stored) this.#account = stored;
@@ -244,6 +401,7 @@ export class AuthStore {
           method: 'POST',
           body: { sessionId: account.sessionId, refreshToken: account.refreshToken },
         });
+        if (version !== this.#sessionVersion) throw new Error('Sessao alterada.');
         this.#account = { sessionId: account.sessionId, refreshToken: res.refreshToken };
         writeStoredAccount(this.#account);
         this.#accessToken = res.accessToken;
@@ -252,7 +410,7 @@ export class AuthStore {
     } catch (err) {
       // Só um 401/403 do servidor significa sessão inválida; rede fora, 5xx e 429 são
       // transitórios e mantêm a sessão guardada para uma nova tentativa.
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      if (version === this.#sessionVersion && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         this.#clearSession();
         this.status = 'signedOut';
         this.error = errorMessage(err);

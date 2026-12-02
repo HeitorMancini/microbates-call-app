@@ -18,25 +18,39 @@ const GENERIC_ERROR_BY_STATUS: Record<number, string> = {
 
 /** Erro de uma chamada ao servidor; `status` deixa o chamador decidir o que fazer (ex.: 401). */
 export class ApiError extends Error {
+  readonly code?: string;
+  readonly retryAfterSeconds?: number;
+  readonly challenge?: unknown;
   constructor(
     public readonly status: number,
     message: string,
+    details: { code?: string; retryAfterSeconds?: number; challenge?: unknown } = {},
   ) {
     super(message);
     this.name = 'ApiError';
+    this.code = details.code;
+    this.retryAfterSeconds = details.retryAfterSeconds;
+    this.challenge = details.challenge;
   }
 }
 
-async function errorBodyMessage(res: Response): Promise<string> {
+async function responseError(res: Response): Promise<ApiError> {
   try {
     const body: unknown = await res.clone().json();
     if (body && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string') {
-      return (body as { error: string }).error;
+      const details = body as Record<string, unknown>;
+      return new ApiError(res.status, details.error as string, {
+        code: typeof details.code === 'string' ? details.code : undefined,
+        retryAfterSeconds: typeof details.retryAfterSeconds === 'number'
+          && Number.isSafeInteger(details.retryAfterSeconds) && details.retryAfterSeconds > 0
+          ? details.retryAfterSeconds : undefined,
+        challenge: details.challenge,
+      });
     }
   } catch {
     // Corpo não é JSON: cai na mensagem genérica.
   }
-  return GENERIC_ERROR_BY_STATUS[res.status] ?? `O servidor respondeu com erro (${res.status}).`;
+  return new ApiError(res.status, GENERIC_ERROR_BY_STATUS[res.status] ?? `O servidor respondeu com erro (${res.status}).`);
 }
 
 /** Mensagem legível de um erro de API/rede, em português. */
@@ -70,7 +84,7 @@ export async function request<T>(
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  if (!res.ok) throw new ApiError(res.status, await errorBodyMessage(res));
+  if (!res.ok) throw await responseError(res);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? (JSON.parse(text) as T) : (undefined as T));
@@ -90,7 +104,7 @@ export async function requestWithRawBody<T>(
     headers: { authorization: `Bearer ${token}` },
     body,
   });
-  if (!res.ok) throw new ApiError(res.status, await errorBodyMessage(res));
+  if (!res.ok) throw await responseError(res);
   const text = await res.text();
   return (text ? (JSON.parse(text) as T) : (undefined as T));
 }
@@ -106,7 +120,7 @@ export async function requestBytes(
     headers: { authorization: `Bearer ${token}` },
   });
   if (res.status === 404) return null;
-  if (!res.ok) throw new ApiError(res.status, await errorBodyMessage(res));
+  if (!res.ok) throw await responseError(res);
   return res.blob();
 }
 
