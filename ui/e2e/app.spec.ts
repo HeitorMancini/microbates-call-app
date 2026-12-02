@@ -4,6 +4,11 @@ import { expect, test, type Page } from '@playwright/test';
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 async function expectNoA11yViolations(page: Page) {
+  await page.evaluate(async () => {
+    await Promise.all(document.getAnimations()
+      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+      .map((animation) => animation.finished.catch(() => {})));
+  });
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
 }
@@ -11,6 +16,170 @@ async function expectNoA11yViolations(page: Page) {
 /** Conta semeada por `createMockServerApi` (ver `lib/mock.ts`), já dona da "Roda Demo". */
 const DEMO_EMAIL = 'demo@sheeshcord.app';
 const DEMO_PASSWORD = 'sheeshcord123';
+
+async function beginSignup(page: Page) {
+  await page.goto('/?mock=1');
+  await page.getByRole('button',{name:'criar uma conta',exact:true}).click();
+  await page.getByLabel('Nome de usuário',{exact:true}).fill('amigo');
+  await page.getByLabel('E-mail',{exact:true}).fill('amigo@example.test');
+  await page.getByLabel('Senha',{exact:true}).fill('goodpass1');
+  await page.getByRole('button',{name:'Criar conta',exact:true}).click();
+}
+
+for (const viewport of [{width:400,height:700},{width:320,height:760}]) {
+  test(`email obrigatório: código e teclado em ${viewport.width}`,async({page},info)=>{
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await beginSignup(page);
+    const dialog = page.getByRole('dialog',{name:'Verifique seu e-mail'});
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveCSS('background-color','rgb(28, 28, 32)');
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toHaveCount(0);
+    expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+    await expect(dialog.getByRole('button',{name:'OK',exact:true})).toBeDisabled();
+    await dialog.getByLabel('Dígito 1 de 6').fill('111111');
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Dígito 1 de 6').evaluate((input)=>{
+      const event = new ClipboardEvent('paste',{clipboardData:new DataTransfer(),bubbles:true,cancelable:true});
+      event.clipboardData!.setData('text/plain','000-123');
+      input.dispatchEvent(event);
+    });
+    await expect(dialog.getByRole('button',{name:'OK',exact:true})).toBeEnabled();
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toHaveCount(0);
+    await expectNoA11yViolations(page);
+    const ok = dialog.getByRole('button',{name:'OK',exact:true});
+    for(let i=0;i<12 && !await ok.evaluate((el)=>el===document.activeElement);i++) await page.keyboard.press('Tab');
+    await expect(ok).toBeFocused();
+    await expect(ok).toBeInViewport();
+    await page.screenshot({path:info.outputPath('verificacao-email.png')});
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toBeVisible();
+  });
+
+  test(`email obrigatório: reenvio invalida código em ${viewport.width}`,async({page})=>{
+    await page.setViewportSize(viewport);
+    await page.clock.install();
+    await beginSignup(page);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const resend = dialog.getByRole('button',{name:'Reenviar código',exact:true});
+    await expect(resend).toBeDisabled();
+    await page.clock.fastForward(61_000);
+    await expect(resend).toBeEnabled();
+    await resend.click();
+    await expect(resend).toBeDisabled();
+    await dialog.getByLabel('Dígito 1 de 6').fill('000123');
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await dialog.getByLabel('Dígito 1 de 6').fill('000124');
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Suas rodas'})).toBeVisible();
+  });
+}
+
+test('email obrigatório: cancelar uma resposta lenta não entra depois',async({page})=>{
+  await page.addInitScript(()=>{
+    const original = Response.prototype.text;
+    Response.prototype.text = async function() {
+      const text = await original.call(this);
+      if(text.includes('"verification_required"') && text.includes('"verificationToken"')) {
+        await new Promise<void>((resolve)=>{
+          (window as unknown as {releaseEmail:()=>void}).releaseEmail=resolve;
+        });
+      }
+      return text;
+    };
+  });
+  await beginSignup(page);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.waitForFunction(()=>typeof(window as unknown as {releaseEmail?:unknown}).releaseEmail==='function');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+  await page.evaluate(()=>(window as unknown as {releaseEmail:()=>void}).releaseEmail());
+  await expect(page.getByRole('heading',{name:'Suas rodas'})).toHaveCount(0);
+  expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+  await expect(page.getByRole('button',{name:'Criar conta',exact:true})).toBeEnabled();
+});
+
+for (const delivery of ['failed','unknown']) {
+  test(`email obrigatório: provedor ${delivery} não anuncia envio`,async({page})=>{
+    await page.addInitScript((delivery)=>{
+      const NativeResponse = Response;
+      window.Response = class extends NativeResponse {
+        constructor(body?:BodyInit|null,init?:ResponseInit) {
+          if (typeof body==='string' && body.includes('"verification_required"')) {
+            const value = JSON.parse(body);
+            value.delivery = delivery;
+            body = JSON.stringify(value);
+          }
+          super(body,init);
+        }
+      };
+    },delivery);
+    await beginSignup(page);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('status')).toContainText(
+      delivery==='failed'?'O envio não foi aceito.':'Não foi possível confirmar o envio.');
+    await expect(dialog.getByRole('status')).not.toContainText('Envio aceito.');
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+    expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+  });
+}
+
+test('email obrigatório: expiração permite reenvio e cinco erros reiniciam cadastro',async({page})=>{
+  await page.clock.install();
+  await beginSignup(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Dígito 1 de 6')).toBeEnabled();
+  await page.clock.fastForward(601_000);
+  await expect(dialog.getByText('Código expirado. Reenvie para continuar.',{exact:true})).toBeVisible();
+  await dialog.getByRole('button',{name:'Reenviar código',exact:true}).click();
+  await expect(dialog.getByText('Código expirado. Reenvie para continuar.',{exact:true})).toHaveCount(0);
+  await dialog.getByLabel('Dígito 1 de 6').fill('111111');
+  for(let i=0;i<5;i++) {
+    await dialog.getByRole('button',{name:'OK',exact:true}).click();
+    if(i<4) await expect(dialog.getByRole('alert')).toBeVisible();
+  }
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('button',{name:'Criar conta',exact:true})).toBeVisible();
+  await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+  expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+});
+
+test('email obrigatório: confirmação perdida retorna ao login sem sessão parcial',async({page})=>{
+  await page.addInitScript(()=>{
+    const original = Response.prototype.text;
+    let lost = false;
+    Response.prototype.text = async function() {
+      const text = await original.call(this);
+      if(!lost && text.includes('"accessToken"')) {
+        lost = true;
+        throw new TypeError('Network error');
+      }
+      return text;
+    };
+  });
+  await beginSignup(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Dígito 1 de 6').fill('000123');
+  await dialog.getByRole('button',{name:'OK',exact:true}).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  expect(await page.evaluate(()=>localStorage.getItem('sheeshcord:conta'))).toBeNull();
+  await dialog.getByRole('button',{name:'OK',exact:true}).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText('Conta confirmada. Entre com sua senha.');
+  await expect(page.getByLabel('E-mail',{exact:true})).toHaveValue('amigo@example.test');
+  await expect(page.getByLabel('Senha',{exact:true})).toHaveValue('');
+  await page.getByLabel('Senha',{exact:true}).fill('goodpass1');
+  await page.getByRole('button',{name:'Entrar',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Suas rodas'})).toBeVisible();
+});
 
 async function signIn(page: Page, email = DEMO_EMAIL, password = DEMO_PASSWORD) {
   await page.goto('/?mock=1');
@@ -108,6 +277,9 @@ for (const viewport of [{ width: 320, height: 520 }, { width: 400, height: 700 }
     const dialog = page.getByRole('dialog');
     const conteudo = dialog.locator('.dialogo-conteudo');
     await expect(conteudo).toBeVisible();
+    await dialog.evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished));
+    });
     const topoAntes = await dialog.locator('.topo').boundingBox();
     await conteudo.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     expect(await conteudo.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
@@ -339,6 +511,8 @@ test('cadastro, criar roda, espiar vazia e editar perfil sem mover avatar', asyn
   await page.getByLabel('E-mail', { exact: true }).fill(`ana${Date.now()}@exemplo.com`);
   await page.getByLabel('Senha', { exact: true }).fill('umasenhaboa');
   await page.getByRole('button', { name: 'Criar conta' }).click();
+  await page.getByLabel('Dígito 1 de 6').fill('000123');
+  await page.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(page.getByText('Você ainda não está em nenhuma roda.')).toBeVisible();
 
   await page.getByRole('button', { name: /Criar roda/ }).click();

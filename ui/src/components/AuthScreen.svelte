@@ -18,6 +18,7 @@
   import Icon from './Icon.svelte';
   import LogoMicro from './LogoMicro.svelte';
   import RodaPrevia from './RodaPrevia.svelte';
+  import VerificarEmail from './VerificarEmail.svelte';
 
   const ESPERA_MS = 500;
   const DESTAQUE_LOGIN: Destaque = {
@@ -41,6 +42,7 @@
   let campoEmail: HTMLInputElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alturaLogo = $state(112);
+  let formVersion = 0;
 
   function gerar(nome: string): { svg: string; name: string; destaque: Destaque } | null {
     const limpo = nome.trim();
@@ -68,6 +70,8 @@
   }
 
   function alternarModo() {
+    formVersion += 1;
+    auth.cancelRegistration();
     modo = modo === 'login' ? 'register' : 'login';
     erros = {};
     auth.error = null;
@@ -84,7 +88,9 @@
         (v.username ? campoUsername : campoEmail)?.focus();
         return;
       }
+      const version = ++formVersion;
       await auth.signUp(username.trim(), email.trim(), password);
+      if (version === formVersion) password = '';
     } else {
       const v = validateLogin({ email, password });
       erros = v;
@@ -237,6 +243,12 @@
       </div>
     </div>
   </form>
+  <VerificarEmail {auth} onvoltar={(destination)=>{
+    formVersion += 1;
+    password = '';
+    erros = {};
+    modo = destination;
+  }} />
   <CreditoMicrobates />
 </main>
 
