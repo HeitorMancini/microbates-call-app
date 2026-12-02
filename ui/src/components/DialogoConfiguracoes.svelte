@@ -19,6 +19,8 @@
     onconvidar,
     onsair,
     onexcluir,
+    avulso = false,
+    onfechar,
   }: {
     store: RoomStore;
     auth: AuthStore;
@@ -29,6 +31,8 @@
     onconvidar?: () => void;
     onsair?: () => void;
     onexcluir?: () => void;
+    avulso?: boolean;
+    onfechar?: () => void;
   } = $props();
 
   let confirmando = $state<'sair' | 'excluir' | null>(null);
@@ -40,7 +44,7 @@
   const dono = $derived(roda?.role === 'owner');
 </script>
 
-<Dialog bind:open id="dispositivos" title="Configurações" barraNaBorda>
+{#snippet conteudo()}
   <div class="configuracoes">
     {#if roda}
       <section class="secao-configuracoes" aria-label="Roda {roda.name}">
@@ -71,11 +75,24 @@
       </section>
     {/if}
     <AparenciaConfiguracoes {auth} {preferencias} />
-    <DeviceSettings {store} onDone={() => (open = false)} />
+    <DeviceSettings {store} onDone={() => avulso ? onfechar?.() : (open = false)} />
   </div>
-</Dialog>
+{/snippet}
+
+{#if avulso}
+  <main class="configuracoes-avulsas">
+    <h1>Configurações</h1>
+    {@render conteudo()}
+  </main>
+{:else}
+  <Dialog bind:open id="dispositivos" title="Configurações" barraNaBorda>
+    {@render conteudo()}
+  </Dialog>
+{/if}
 
 <style>
+  .configuracoes-avulsas { height: 100%; overflow: auto; padding: 24px; }
+  h1 { margin: 0 0 24px; font-size: 1.35rem; font-weight: 700; }
   .configuracoes {
     display: grid;
     gap: 28px;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import AuthScreen from './components/AuthScreen.svelte';
   import ConviteRecebido from './components/ConviteRecebido.svelte';
   import ControlesJanela from './components/ControlesJanela.svelte';
@@ -11,7 +12,9 @@
   import type { AuthStore } from './lib/auth.svelte';
   import type { ChatStore } from './lib/chat.svelte';
   import { conviteDoHash } from './lib/convite';
-  import { alternarMaximizar, animarPara, configuracaoHome, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_SALA, TRANSICAO_INTERFACE } from './lib/janela';
+  import { errorMessage } from './lib/api';
+  import { janelaAuxiliar, servirJanelas } from './lib/janelas-auxiliares.svelte';
+  import { alternarMaximizar, animarPara, configuracaoHome, TAMANHO_ENTRADA, TRANSICAO_INTERFACE } from './lib/janela';
   import { preferenciasInterface, type PreferenciasInterface } from './lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
   import type { RoomStore } from './lib/room.svelte';
@@ -32,6 +35,10 @@
 
   /** Com uma call ativa, o usuário pode estar vendo a home (a call segue rodando). */
   let naHome = $state(false);
+  let destacada = $state(false);
+  const avulsa = $derived(nativa && (preferencias.modo === 'compacta' || destacada));
+  const mostrarCall = $derived(auth.status === 'signedIn' && store.presente && !naHome);
+  let filaCall = Promise.resolve();
 
   /** Aviso informativo mostrado na home (roda excluída, saída da roda…). */
   let aviso = $state<string | null>(null);
@@ -77,7 +84,63 @@
   }
 
   $effect(() => {
-    if (!store.presente) naHome = false;
+    if (!store.presente) {
+      naHome = false;
+      destacada = false;
+    }
+  });
+
+  function configurar() {
+    if (preferencias.modo !== 'compacta') return;
+    void janelaAuxiliar('configuracoes', true).catch((erro) => { aviso = errorMessage(erro); });
+  }
+
+  function sincronizarJanela(abrir: boolean) {
+    filaCall = filaCall.then(async () => {
+      if (abrir !== (mostrarCall && avulsa)) return;
+      if (!abrir) chat.fecharChatDaJanela();
+      try {
+        await janelaAuxiliar('call', abrir);
+      } catch (erro) {
+        aviso = errorMessage(erro);
+        if (abrir) naHome = true;
+      }
+    });
+  }
+
+  function voltarCall() {
+    if (avulsa && !naHome) sincronizarJanela(true);
+    naHome = false;
+  }
+
+  $effect(() => {
+    if (!nativa) return;
+    const parar = servirJanelas({ auth, chat, rodas, store, preferencias }, {
+      integrar: () => { destacada = false; naHome = false; },
+      configurar,
+    });
+    const inscricao = listen<string>('auxiliar-fechada', ({ payload }) => {
+      if (payload === 'call') {
+        chat.fecharChatDaJanela();
+        if (mostrarCall && avulsa) naHome = true;
+      }
+    }).catch((erro) => { aviso = errorMessage(erro); });
+    return () => {
+      parar();
+      void inscricao.then((desinscrever) => desinscrever?.());
+    };
+  });
+
+  $effect(() => {
+    if (!nativa) return;
+    const abrir = mostrarCall && avulsa;
+    untrack(() => sincronizarJanela(abrir));
+  });
+
+  $effect(() => {
+    if (nativa && (auth.status !== 'signedIn' || preferencias.modo !== 'compacta')) {
+      void janelaAuxiliar('configuracoes', false).catch((erro) => { aviso = errorMessage(erro); });
+    }
   });
 
   // Sessão revogada com uma call aberta: não deixa call fantasma.
@@ -108,7 +171,6 @@
   const destino = $derived(
     auth.status === 'checking' ? 'checando'
       : auth.status === 'signedOut' ? 'entrada'
-      : store.presente && !naHome ? 'sala'
       : conviteCodigo && !conviteAceito ? 'convite'
       : preferencias.modo,
   );
@@ -119,7 +181,7 @@
   let camada: HTMLDivElement;
   let moldura: HTMLDivElement | undefined = $state();
   let rodada = 0;
-  let tamanhoSolicitado: 'entrada' | 'sala' | 'compacta' | 'expandida' | undefined;
+  let tamanhoSolicitado: 'entrada' | 'compacta' | 'expandida' | undefined;
   let redimensionamento: Promise<void> | undefined;
 
   function redimensionar(tela: typeof destino) {
@@ -129,9 +191,7 @@
     tamanhoSolicitado = tamanho;
     const { alvo, opcoes } = tamanho === 'entrada'
       ? { alvo: TAMANHO_ENTRADA, opcoes: { minimo: null, redimensionavel: false } }
-      : tamanho === 'sala'
-        ? { alvo: TAMANHO_SALA, opcoes: { minimo: MINIMO_SALA, redimensionavel: true } }
-        : configuracaoHome(tamanho);
+      : configuracaoHome(tamanho);
     redimensionamento = animarPara(alvo, { ...opcoes, ...TRANSICAO_INTERFACE });
     return redimensionamento;
   }
@@ -205,7 +265,7 @@
     try {
       if (store.presente) {
         if (store.call?.id === call.id) {
-          naHome = false;
+          voltarCall();
           return;
         }
         await store.leave();
@@ -217,33 +277,24 @@
     }
   }
 
-  const naSala = $derived(telaVisivel === 'sala');
   const naHomeVisivel = $derived(telaVisivel === 'compacta' || telaVisivel === 'expandida');
   const cenarioHome = $derived(cenarioVisivel === 'compacta' || cenarioVisivel === 'expandida');
 </script>
 
-<div class="camada-fundo" style:opacity={cenarioHome ? 0.42 : 1}
+<div class="camada-fundo" style:opacity={cenarioHome && !(mostrarCall && !avulsa) ? 0.42 : 1}
   style:--duracao-interface="{TRANSICAO_INTERFACE.duracao}ms">
-  <FundoAscii escuro={cenarioHome || cenarioVisivel === 'sala' || cenarioVisivel === 'convite'}
+  <FundoAscii escuro={cenarioHome || cenarioVisivel === 'convite'}
     redimensionando={estadoTransicao.ativa} tamanho={estadoTransicao.tamanho} />
 </div>
 
 <div class="conteudo-tela" class:oculta class:nativa bind:this={camada}>
-  {#if store.backend.kind === 'mock' && naSala}
-    <p class="modo-teste tela-conteudo">Modo de demonstração: participantes e imagens simulados.</p>
-  {/if}
-
   {#if store.backend.kind !== 'web' && !naHomeVisivel}
     <div class="tela-conteudo controles-soltos">
-      <ControlesJanela maximizar={naSala || (telaVisivel === 'convite' && preferencias.modo === 'expandida')} onmaximizar={maximizarJanela} />
+      <ControlesJanela maximizar={telaVisivel === 'convite' && preferencias.modo === 'expandida'} onmaximizar={maximizarJanela} />
     </div>
   {/if}
 
-  {#if naSala}
-    <div class="tela tela-conteudo sala">
-      <RoomScreen {store} {auth} {rodas} {chat} {preferencias} onmaximizar={maximizarJanela} onrodas={() => (naHome = true)} />
-    </div>
-  {:else if telaVisivel === 'checando'}
+  {#if telaVisivel === 'checando'}
     <div class="tela tela-conteudo">
       <main class="checando">
         <h1 class="sr-only">μChat</h1>
@@ -275,11 +326,19 @@
             {chat}
             {preferencias}
             {modoVisivel}
+            callExpandida={mostrarCall && !avulsa}
+            onconfiguracoes={nativa && preferencias.modo === 'compacta' ? configurar : undefined}
             onmaximizar={maximizarJanela}
             bind:aviso
             onentrar={(roda, call) => void entrarNaCall(roda, call)}
-            onvoltar={() => (naHome = false)}
-          />
+            onvoltar={voltarCall}
+          >
+            {#snippet callIntegrada()}
+              <RoomScreen {store} {auth} {rodas} {chat} {preferencias} embutida
+                onrodas={() => (naHome = true)}
+                ondestaque={nativa ? () => (destacada = true) : undefined} />
+            {/snippet}
+          </HomeScreen>
         </div>
       </div>
     </div>
@@ -353,27 +412,6 @@
     background: rgb(11 11 13 / 0.72);
   }
   .janela-home.compacta.nativa { width: 100%; height: 100%; border-radius: 8px; }
-
-  .modo-teste {
-    position: fixed;
-    top: 0.5rem;
-    left: 50%;
-    z-index: 10;
-    margin: 0;
-    padding: 0.2rem 0.75rem;
-    transform: translateX(-50%);
-    border-radius: var(--radius-pill);
-    background: var(--color-placa);
-    color: var(--color-nevoa);
-    font-size: 0.8rem;
-    pointer-events: none;
-  }
-
-  @media (max-width: 900px) {
-    .modo-teste {
-      display: none;
-    }
-  }
 
   .checando {
     height: 100%;

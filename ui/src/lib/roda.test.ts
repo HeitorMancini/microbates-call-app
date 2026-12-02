@@ -61,6 +61,24 @@ describe('posicoes', () => {
     expect(r.tela).toEqual({ x: 380, y: 250, w: 340, h: 192 });
   });
 
+  it.each([[1050, 680], [960, 604], [720, 464], [380, 620]])(
+    'preserva os nomes e selos ao redor do vídeo com três pessoas (%i×%i)',
+    (largura, altura) => {
+      const { blobs, tela } = posicoes(['a', 'b', 'c'], { modo: 'roda', temTela: true, largura, altura });
+      expect(tela!.w).toBeGreaterThan(70);
+      expect(Math.abs(tela!.x + tela!.w / 2 - largura / 2)).toBeLessThanOrEqual(0.5);
+      for (const { x, y, pequeno } of blobs.values()) {
+        const lado = pequeno ? 36 : 64;
+        const encima = pequeno ? 27 : 58;
+        const embaixo = pequeno ? 50 : 93;
+        expect(
+          x + lado < tela!.x || x - lado > tela!.x + tela!.w ||
+          y + embaixo < tela!.y || y - encima > tela!.y + tela!.h,
+        ).toBe(true);
+      }
+    },
+  );
+
   it('sem tela, tela é null mesmo no modo palco', () => {
     expect(posicoes(['a'], { modo: 'palco', temTela: false, largura: L, altura: A }).tela).toBeNull();
   });

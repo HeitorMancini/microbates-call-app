@@ -145,7 +145,7 @@
   {:else}
     {@render avatarVisual()}
   {/if}
-  <span class="nome">
+  <span class="nome" data-obstaculo-controles>
     {participant.name}{#if participant.isLocal}<span class="voce" aria-hidden="true">(você)</span>{/if}{#if description}<span
         class="sr-only">: {description}</span
       >{/if}

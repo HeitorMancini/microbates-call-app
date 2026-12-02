@@ -185,8 +185,8 @@ test('email obrigatório: confirmação perdida retorna ao login sem sessão par
   await expect(page.getByRole('heading',{name:'Suas rodas'})).toBeVisible();
 });
 
-async function signIn(page: Page, email = DEMO_EMAIL, password = DEMO_PASSWORD) {
-  await page.goto('/?mock=1');
+async function signIn(page: Page, email = DEMO_EMAIL, password = DEMO_PASSWORD, buscar = '?mock=1') {
+  await page.goto(`/${buscar}`);
   await page.getByLabel('E-mail', { exact: true }).fill(email);
   await page.getByLabel('Senha', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Entrar' }).click();
@@ -555,6 +555,8 @@ test('chat da roda na home: abre, envia e volta sem entrar em call', async ({ pa
 
 test('na call: chat por atalho e convite por link (o mock é por aba, sem segunda conta)', async ({ page }) => {
   await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
+  await settleFiniteAnimations(page);
   await page.getByRole('button', { name: /^Roda Demo/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Geral' })).toBeVisible();
 
@@ -567,7 +569,7 @@ test('na call: chat por atalho e convite por link (o mock é por aba, sem segund
   await expect(page.getByRole('button', { name: 'Abrir chat de texto' })).toBeFocused();
 
   await page.getByRole('button', { name: 'Configurações' }).click();
-  await page.getByRole('button', { name: 'Convidar', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Configurações' }).getByRole('button', { name: 'Convidar', exact: true }).click();
   await page.getByRole('button', { name: 'Gerar link' }).click();
   const codigo = await page.getByLabel('Link de convite').inputValue();
   expect(codigo).toContain('/#/convite/');
@@ -628,7 +630,7 @@ test.describe('home redesenhada:', () => {
     await page.getByLabel('Nome da nova call').fill('Extra');
     await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await page.getByRole('button', { name: 'Voltar à home' }).click();
     await ultimo.click();
     const menu = page.getByRole('menu', { name: 'Chamadas da roda' });
     await expect(menu).toBeVisible();
@@ -771,7 +773,7 @@ test.describe('aparência:', () => {
     await page.getByRole('button', { name: 'Pronto' }).click();
     await expect(page.getByRole('button', { name: 'Sair da call' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
-    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await page.getByRole('button', { name: 'Voltar à home' }).click();
     await expect(page.locator('.janela-home')).toHaveClass(/compacta/);
     await expect(page.getByRole('region', { name: 'Em call' })).toBeVisible();
     await expect(page.locator('.criar')).toHaveCSS('background-color', 'rgb(111, 168, 255)');
@@ -810,7 +812,7 @@ test.describe('aparência:', () => {
     await expect(page.locator('.opcao:has(input:checked)').first()).toBeVisible();
     expect(await contraste(page, '.opcao:has(input:checked)', 'border-top-color')).toBeGreaterThanOrEqual(3);
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await page.getByRole('button', { name: 'Voltar à home' }).click();
     await expect(page.locator('.criar')).toHaveCSS('background-color', 'rgb(128, 128, 128)');
     await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     await page.getByRole('button', { name: 'Cor do blob' }).click();
@@ -839,7 +841,7 @@ test.describe('aparência:', () => {
     await page.getByRole('button', { name: /^Roda Demo/ }).click();
     await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
     await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '1');
-    await page.getByRole('button', { name: 'Ver rodas (a call continua)' }).click();
+    await page.getByRole('button', { name: 'Voltar à home' }).click();
     await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('sheeshcord:ultima-cena'))).toBe(cena);
     await expect(page.locator('.fundo-ascii canvas')).toHaveCount(1);
@@ -995,5 +997,113 @@ test.skip('troca de sala mantém o mudo', async () => {});
 test.skip('visualizador mostra a tela de outra pessoa e entra em tela cheia', async () => {});
 test.skip('respeita prefers-reduced-motion', async () => {});
 test.skip('clicar no avatar de quem compartilha no palco troca a tela assistida', async () => {});
-test.skip('roda → Ampliar tela por teclado volta ao palco', async () => {});
+test('a transmissão abre no centro da roda e só amplia por ação explícita', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await signIn(page, DEMO_EMAIL, DEMO_PASSWORD, '?mock=1&remoteShare=1');
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
+  const roda = page.getByRole('region', { name: 'Roda de conversa' });
+  const tela = roda.getByTestId('palco-tela');
+  await expect(tela).toHaveClass(/pequena/);
+  await expect(roda.getByRole('list', { name: /^Pessoas na sala/ })).toBeVisible();
+  const ampliar = tela.getByRole('button', { name: 'Ampliar tela' });
+  await ampliar.focus();
+  await page.keyboard.press('Enter');
+  await expect(tela).not.toHaveClass(/pequena/);
+  const dados = tela.getByText(/\d+×\d+ · .*fps.*Mbps/);
+  await expect(dados).toBeVisible();
+  const video = (await tela.getByTestId('screen-video').boundingBox())!;
+  const legenda = (await dados.boundingBox())!;
+  expect(legenda.y).toBeGreaterThanOrEqual(video.y + video.height - 1);
+  expect(legenda.x).toBeCloseTo(video.x, 0);
+  await tela.getByRole('button', { name: 'Voltar à roda', exact: true }).click();
+  await expect(tela).toHaveClass(/pequena/);
+  await roda.getByRole('button', { name: 'Voltar à home' }).click();
+  await page.getByRole('button', { name: 'Voltar', exact: true }).click();
+  await expect(tela).toHaveClass(/pequena/);
+});
+
+test('ilha de controle tem convite no topo, pode ser movida e deixa o chat acessível', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await signIn(page, DEMO_EMAIL, DEMO_PASSWORD, '?mock=1&remoteShare=1');
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
+  const card = page.getByRole('group', { name: 'Controles da chamada' });
+  const cabecalho = card.getByRole('group', { name: 'Chamada', exact: true });
+  const audio = card.getByRole('group', { name: 'Áudio', exact: true });
+  await expect(cabecalho.getByRole('button', { name: /^Trocar chamada: Geral/ })).toHaveText('Geral');
+  await expect(cabecalho.getByText('Roda Demo', { exact: true })).toBeVisible();
+  await cabecalho.getByRole('button', { name: 'Convidar', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: /^Convidar para/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card.getByRole('button', { name: 'Ampliar tela' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Voltar à home' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Voltar à home' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /^Trocar chamada: Geral/ })).toBeVisible();
+  await card.getByRole('button', { name: /^Trocar chamada: Geral/ }).click();
+  await expect(card.getByRole('menu', { name: 'Calls da roda' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(audio.getByRole('button', { name: 'Mudo' })).toBeVisible();
+  const compartilhar = card.getByRole('button', { name: 'Compartilhar tela' });
+  await expect(compartilhar).toHaveText('Compartilhar');
+  const som = (await audio.getByRole('button', { name: 'Ensurdecer' }).boundingBox())!;
+  const compartilhamento = (await compartilhar.boundingBox())!;
+  expect(compartilhamento.x).toBeGreaterThan(som.x);
+  expect(compartilhamento.y + compartilhamento.height / 2).toBeCloseTo(som.y + som.height / 2, 0);
+  await expect(card.getByRole('button', { name: 'Configurações' })).toBeVisible();
+  const chat = page.getByRole('button', { name: /^Abrir chat de texto/ });
+  await expect(chat).toBeVisible();
+  await expect(card.getByRole('button', { name: /^Abrir chat de texto/ })).toHaveCount(0);
+  const alca = card.getByRole('button', { name: 'Mover controles da chamada' });
+  const inicio = (await alca.boundingBox())!;
+  await alca.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await alca.boundingBox())!.x).toBeGreaterThan(inicio.x);
+  const ponto = (await alca.boundingBox())!;
+  const chatBox = (await chat.boundingBox())!;
+  const roda = (await page.getByRole('region', { name: 'Roda de conversa' }).boundingBox())!;
+  expect(chatBox.y + chatBox.height / 2).toBeCloseTo(roda.y + roda.height / 2, 0);
+  await page.mouse.move(ponto.x + ponto.width / 2, ponto.y + ponto.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(chatBox.x + chatBox.width / 2, chatBox.y + chatBox.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await chat.click();
+  await expect(page.getByRole('button', { name: 'Fechar chat de texto' })).toBeVisible();
+});
+
+test('Voltar revela a call só com fade, sem redimensionar a home', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
+  await page.getByRole('button', { name: 'Voltar à home' }).click();
+  await expect(page.locator('.call-integrada')).toHaveCount(0);
+  const medidas = await page.getByRole('button', { name: 'Voltar', exact: true }).evaluate(async (botao) => {
+    const moldura = document.querySelector('.janela-home')!;
+    const tamanho = [moldura.clientWidth, moldura.clientHeight];
+    (botao as HTMLButtonElement).click();
+    let painel: HTMLElement | null = null;
+    let movimento: Animation | undefined;
+    for (let i = 0; i < 20 && !movimento; i++) {
+      await new Promise(requestAnimationFrame);
+      painel = document.querySelector<HTMLElement>('.call-integrada');
+      movimento = painel?.getAnimations()[0];
+    }
+    if (!painel || !movimento) return null;
+    const duracao = Number(movimento.effect!.getComputedTiming().duration);
+    movimento.pause();
+    const amostra = (progresso: number) => {
+      movimento.currentTime = duracao * progresso;
+      return {
+        recorte: getComputedStyle(painel).clipPath,
+        opacidade: Number(getComputedStyle(painel).opacity),
+      };
+    };
+    const inicio = amostra(0.25);
+    const fim = amostra(0.75);
+    movimento.play();
+    return { inicio, fim, tamanho, depois: [moldura.clientWidth, moldura.clientHeight] };
+  });
+  expect(medidas?.inicio.recorte).toBe('none');
+  expect(medidas?.fim.recorte).toBe('none');
+  expect(medidas?.inicio.opacidade).toBeGreaterThan(0);
+  expect(medidas?.fim.opacidade).toBeGreaterThan(medidas!.inicio.opacidade);
+  expect(medidas?.depois).toEqual(medidas?.tamanho);
+});
 test.skip('configurações: supressão de ruído, sensibilidade e medidor ao vivo', async () => {});

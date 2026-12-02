@@ -1,5 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import type { Backend, Participant, VideoSession, VideoUpdate } from '../lib/types';
@@ -31,7 +30,7 @@ describe('ScreenViewer', () => {
   it('não religa o vídeo quando o sharer é recriado com o mesmo id', async () => {
     const { backend, watch, unwatch } = fakeBackend();
     // Props reativas como no Palco (store.participants), sem o rerender que troca todas as props.
-    const props = $state({ backend, sharer: sharer(), pequena: false, onroda: () => {} });
+    const props = $state({ backend, sharer: sharer(), pequena: false });
     render(ScreenViewer, { props });
     await waitFor(() => expect(watch).toHaveBeenCalledTimes(1));
 
@@ -52,7 +51,7 @@ describe('ScreenViewer', () => {
 
   it('avisa quando a imagem trava', async () => {
     const { backend, watch, update } = fakeBackend();
-    render(ScreenViewer, { backend, sharer: sharer(), pequena: false, onroda: () => {} });
+    render(ScreenViewer, { backend, sharer: sharer(), pequena: false });
     await waitFor(() => expect(watch).toHaveBeenCalled());
 
     update({ status: 'stalled', message: 'A imagem travou. Aguardando um novo quadro…' });
@@ -61,16 +60,18 @@ describe('ScreenViewer', () => {
     expect(screen.getByTestId('screen-video')).toHaveClass('visivel');
   });
 
-  it('botão Roda chama onroda e some na tela pequena', async () => {
+  it('mantém o atalho de tela cheia apenas no visor ampliado', async () => {
     const { backend } = fakeBackend();
-    const user = userEvent.setup();
-    const onroda = vi.fn();
-    const { rerender } = render(ScreenViewer, { backend, sharer: sharer(), pequena: false, onroda });
+    const { rerender } = render(ScreenViewer, { backend, sharer: sharer(), pequena: false });
+    const quadro = screen.getByRole('region', { name: /^Transmissão de tela/ });
+    const pedido = vi.fn(async () => {});
+    Object.defineProperty(quadro, 'requestFullscreen', { value: pedido });
 
-    await user.click(screen.getByRole('button', { name: 'Roda' }));
-    expect(onroda).toHaveBeenCalled();
+    await fireEvent.keyDown(quadro, { key: 'f' });
+    expect(pedido).toHaveBeenCalledTimes(1);
 
-    await rerender({ backend, sharer: sharer(), pequena: true, onroda });
-    expect(screen.queryByRole('button', { name: 'Roda' })).toBeNull();
+    await rerender({ pequena: true });
+    await fireEvent.keyDown(quadro, { key: 'f' });
+    expect(pedido).toHaveBeenCalledTimes(1);
   });
 });

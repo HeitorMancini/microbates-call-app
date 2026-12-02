@@ -9,10 +9,12 @@
   import type { Call, ConnectionStatus } from '../lib/types';
   import ChatPanel from './ChatPanel.svelte';
   import ControlBar from './ControlBar.svelte';
+  import ControlesJanela from './ControlesJanela.svelte';
   import ConvidarDialog from './ConvidarDialog.svelte';
   import DialogoConfiguracoes from './DialogoConfiguracoes.svelte';
   import Icon from './Icon.svelte';
   import IndicadorAtualizacao from './IndicadorAtualizacao.svelte';
+  import LogoMicro from './LogoMicro.svelte';
   import Palco from './Palco.svelte';
   import SeletorSala from './SeletorSala.svelte';
 
@@ -25,7 +27,16 @@
     preferencias = preferenciasInterface,
     onrodas,
     onmaximizar,
-  }: { store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore; onrodas?: () => void; onmaximizar?: () => void; preferencias?: PreferenciasInterface } = $props();
+    maximizada = false,
+    ondestaque,
+    onintegrar,
+    onconfiguracoes,
+    embutida = false,
+  }: {
+    store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore;
+    onrodas?: () => void; onmaximizar?: () => void; maximizada?: boolean; preferencias?: PreferenciasInterface;
+    ondestaque?: () => void; onintegrar?: () => void; onconfiguracoes?: () => void; embutida?: boolean;
+  } = $props();
 
   const STATUS_LABEL: Record<ConnectionStatus, string> = {
     connected: 'Conectado',
@@ -107,23 +118,49 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="sala">
+<div class="sala" class:embutida>
   <main class="area-palco" aria-label="Sala {store.roomName}">
     <Palco participants={store.participants} backend={store.backend} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
   </main>
 
-  <header class="barra" use:arrastavel={{ maximizarComDuploClique: true, onmaximizar }}>
-    <span class="marca"><b>μ</b>Chat</span>
+  {#if !embutida}
+  <header class="barra" use:arrastavel={{ maximizarComDuploClique: !!onmaximizar, onmaximizar }}>
+    <span class="marca" role="img" aria-label="μChat"><LogoMicro tamanho={36} /></span>
     <IndicadorAtualizacao {store} />
     {#if store.status !== 'connected'}
       <span class="status">{STATUS_LABEL[store.status]}</span>
     {/if}
+    {#if onmaximizar}
+      <ControlesJanela ancorado {maximizada} {onmaximizar} />
+    {/if}
   </header>
+  {/if}
 
   <div class="topo">
-    <div class="titulo">
-      {#if roda}<span class="roda-nome">{roda.name}</span>{/if}
-      <h1 class="nome-sala">
+    {#if embutida && onrodas}
+      <button type="button" class="voltar-home" data-obstaculo-controles onclick={onrodas}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13 8H3m4-4L3 8l4 4" />
+        </svg>
+        Voltar à home
+      </button>
+    {/if}
+    {#if embutida && store.status !== 'connected'}
+      <span class="status" role="status" data-obstaculo-controles>{STATUS_LABEL[store.status]}</span>
+    {/if}
+  </div>
+
+  {#snippet janela()}
+    <button type="button" class="controle-call" aria-label={ondestaque ? 'Abrir em outra janela' : 'Integrar à home'}
+      title={ondestaque ? 'Abrir em outra janela' : 'Integrar à home'} onclick={ondestaque ?? onintegrar}>
+      <Icon name={ondestaque ? 'expand' : 'shrink'} size={25} />
+    </button>
+  {/snippet}
+  <ControlBar {store} {chatAberto} janela={ondestaque || onintegrar ? janela : undefined}>
+    {#snippet chamada()}
+      <div class="identidade-call">
+        <h1 class="sr-only" tabindex="-1">{store.roomName}</h1>
         <SeletorSala
           atual={store.roomName}
           atualId={store.call?.id ?? ''}
@@ -135,41 +172,45 @@
           onadicionar={onadicionarCall}
           onremover={onremoverCall}
         />
-      </h1>
-    </div>
-    <div class="acoes">
-      {#if onrodas}
-        <button type="button" class="quad" aria-label="Ver rodas (a call continua)" onclick={onrodas}>
-          <Icon name="roda" size={26} />
+        {#if roda}<span class="roda-nome" title={roda.name}>{roda.name}</span>{/if}
+      </div>
+      {#if rodaId}
+        <button type="button" class="controle-call convidar" aria-label="Convidar" title="Convidar"
+          aria-haspopup="dialog" onclick={() => (convidarOpen = true)}>
+          <Icon name="user-plus" size={21} />
         </button>
       {/if}
-      <button type="button" class="quad" aria-label="Configurações" onclick={() => (devicesOpen = true)}>
-        <Icon name="settings" size={26} />
+    {/snippet}
+    {#snippet acoes()}
+      <button type="button" class="controle-call" aria-label="Configurações" title="Configurações"
+        onclick={() => onconfiguracoes ? onconfiguracoes() : (devicesOpen = true)}>
+        <Icon name="settings" size={18} />
+        <span>Configurações</span>
       </button>
-      <button type="button" class="quad sair" aria-label="Sair da call" onclick={() => store.leave()}>
-        <Icon name="phone-leave" size={26} />
+      <button type="button" class="controle-call sair" aria-label="Sair da call" title="Sair da call" onclick={() => store.leave()}>
+        <Icon name="phone-leave" size={18} />
+        <span>Sair</span>
       </button>
-    </div>
-  </div>
+    {/snippet}
+  </ControlBar>
 
   {#if store.error}
-    <div class="aviso" role="alert">
+    <div class="aviso" role="alert" data-obstaculo-controles>
       <span>{store.error}</span>
       <button type="button" class="botao" onclick={() => store.dismissError()}>Entendi</button>
     </div>
   {/if}
 
   {#if chatAberto && rodaId}
-    <div class="painel-chat">
+    <div class="painel-chat" data-obstaculo-controles>
       <ChatPanel {chat} {rodaId} onclose={fecharChat} />
     </div>
   {/if}
 
-  <footer class="rodape">
-    <ControlBar {store} />
-    <button
+  <button
       type="button"
       class="chat"
+      data-obstaculo-controles
       class:ativo={chatAberto}
       bind:this={botaoChat}
       aria-label={chatAberto
@@ -186,8 +227,7 @@
       {#if naoLidas > 0 && !chatAberto}
         <span class="selo-chat" aria-hidden="true">{naoLidas > 99 ? '99+' : naoLidas}</span>
       {/if}
-    </button>
-  </footer>
+  </button>
 
   <div class="sr-only" aria-live="polite" aria-atomic="true">{store.announcement}</div>
 </div>
@@ -218,10 +258,17 @@
 
 <style>
   .sala {
+    --topo-controles: 56px;
+    --margem-chat: 16px;
+    --tamanho-chat: 52px;
     position: relative;
     height: 100%;
+    container-type: inline-size;
   }
 
+  .embutida { --topo-controles: 44px; }
+  .embutida .topo { top: 8px; }
+  .embutida .aviso { top: auto; bottom: 90px; }
   .area-palco {
     position: absolute;
     inset: 0;
@@ -232,24 +279,20 @@
     top: 0;
     left: 0;
     right: 0;
-    height: 34px;
-    z-index: 5;
+    height: 56px;
+    z-index: 7;
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    padding: 0 12px 0 16px;
+    padding: 0 112px 0 28px;
+    border-bottom: 1px solid #ffffff0e;
+    background: rgb(11 11 13 / 0.5);
   }
 
   .marca {
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.01em;
+    display: flex;
+    align-items: center;
     color: var(--color-nevoa);
-  }
-
-  .marca b {
-    color: #ff2e6e;
-    font-weight: 800;
   }
 
   .status {
@@ -260,65 +303,42 @@
 
   .topo {
     position: absolute;
-    top: 44px;
+    top: 68px;
     left: 40px;
     right: 40px;
     z-index: 4;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    /* Em modo palco os blobs pequenos (y≈37–108) ficam sob esta faixa; só os
-       controles de verdade (filhos diretos) devem capturar clique. */
+    display: grid;
+    justify-items: start;
+    gap: 4px;
     pointer-events: none;
   }
 
-  .topo > :global(*) {
+  .voltar-home {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 8px;
+    margin-left: -8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--color-nevoa);
+    font-size: 13px;
+    font-weight: 650;
     pointer-events: auto;
   }
-
-  .nome-sala {
-    margin: 0;
-    min-width: 0;
-  }
-
-  .acoes {
-    display: flex;
-    gap: 12px;
-  }
-
-  .quad {
-    width: 56px;
-    height: 56px;
-    display: grid;
-    place-items: center;
-    border-radius: 14px;
-    background: var(--color-placa);
-    border: 1px solid var(--color-trilho);
-    color: var(--color-nevoa);
-    transition:
-      background-color 160ms ease,
-      transform 160ms ease,
-      color 160ms ease;
-  }
-
-  .quad:hover {
-    background: var(--color-valvula-fundo);
-    transform: translateY(-1px);
-  }
-
-  .quad.sair:hover {
-    color: var(--color-corte);
-  }
+  .voltar-home:hover { background: var(--color-valvula-fundo); color: var(--color-giz); }
 
   .aviso {
     position: absolute;
     top: 112px;
     left: 40px;
     right: 40px;
-    z-index: 4;
+    z-index: 6;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 1rem;
     padding: 0.6rem 0.6rem 0.6rem 1rem;
     border-radius: var(--radius-botao);
@@ -326,27 +346,14 @@
     border: 1px solid var(--color-corte);
   }
 
-  .rodape {
-    position: absolute;
-    bottom: 36px;
-    left: 40px;
-    right: 40px;
-    z-index: 4;
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    /* Mesma lógica do .topo: não cobrir blobs/tela do palco por baixo. */
-    pointer-events: none;
-  }
-
-  .rodape > :global(*) {
-    pointer-events: auto;
-  }
-
   .chat {
-    position: relative;
-    width: 76px;
-    height: 76px;
+    position: absolute;
+    z-index: 8;
+    top: 50%;
+    right: var(--margem-chat);
+    transform: translateY(-50%);
+    width: var(--tamanho-chat);
+    height: var(--tamanho-chat);
     display: grid;
     place-items: center;
     border-radius: 18px;
@@ -388,11 +395,11 @@
 
   .painel-chat {
     position: absolute;
-    z-index: 6;
+    z-index: 7;
     top: 120px;
-    right: 40px;
-    bottom: 128px;
-    width: min(380px, calc(100% - 80px));
+    right: calc(var(--margem-chat) + var(--tamanho-chat) + 10px);
+    bottom: 20px;
+    width: min(380px, calc(100% - var(--margem-chat) - var(--tamanho-chat) - 22px));
     display: flex;
     flex-direction: column;
     border-radius: 18px;
@@ -401,17 +408,20 @@
     overflow: hidden;
   }
 
-  .titulo {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
+  .identidade-call { min-width: 0; }
 
   .roda-nome {
+    display: block;
+    margin: -3px 5px 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--color-nevoa);
+  }
+
+  @container (max-width: 650px) {
+    .sala { --margem-chat: 10px; --tamanho-chat: 44px; }
+    .topo, .aviso { left: 12px; right: 12px; }
   }
 </style>

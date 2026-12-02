@@ -36,6 +36,7 @@
   let novoNome = $state('');
   let erroNome = $state<string | null>(null);
   let removendoId = $state<string | null>(null);
+  let posicao = $state({ x: 8, borda: 8, altura: 200, acima: false });
 
   let campoNome: HTMLInputElement | undefined = $state();
 
@@ -47,7 +48,21 @@
 
   function abrir() {
     if (ocupado) return;
+    posicionarMenu();
     aberto = true;
+  }
+
+  function posicionarMenu() {
+    if (!botao) return;
+    const rect = botao.getBoundingClientRect();
+    const acima = rect.top > innerHeight - rect.bottom;
+    const largura = Math.min(248, innerWidth - 16);
+    posicao = {
+      x: Math.max(8, Math.min(rect.left, innerWidth - largura - 8)),
+      borda: acima ? innerHeight - rect.top + 8 : rect.bottom + 8,
+      altura: (acima ? rect.top : innerHeight - rect.bottom) - 16,
+      acima,
+    };
   }
 
   function fechar(devolverFoco: boolean) {
@@ -99,27 +114,31 @@
   const podeRemover = $derived(podeGerenciar && calls.length > 1);
 </script>
 
-<svelte:window onclick={aoClicarFora} onkeydown={aoTeclar} />
+<svelte:window onclick={aoClicarFora} onkeydown={aoTeclar} onresize={() => { if (aberto) posicionarMenu(); }} />
 
 <div class="seletor" class:aberto bind:this={raiz}>
   <button
     type="button"
-    class="botao-sala"
+    class="botao-sala controle-call"
     bind:this={botao}
     aria-disabled={ocupado}
     aria-haspopup="menu"
     aria-expanded={aberto}
+    aria-label={`Trocar chamada: ${atual}`}
+    title={`Trocar chamada: ${atual}`}
     onclick={() => {
       if (ocupado) return;
       if (aberto) fechar(false);
       else abrir();
     }}
   >
-    <span>{atual}</span>
-    <Icon name="chevron-down" size={22} />
+    <span class="chamada-atual" aria-hidden="true">{atual}</span>
+    <Icon name="chevron-down" size={16} />
   </button>
   {#if aberto}
-    <div class="menu">
+    <div class="menu" style:left={`${posicao.x}px`} style:max-height={`${posicao.altura}px`}
+      style:bottom={posicao.acima ? `${posicao.borda}px` : undefined}
+      style:top={posicao.acima ? undefined : `${posicao.borda}px`}>
       <div role="menu" aria-label="Calls da roda">
       {#each calls as call (call.id)}
         <div class="item">
@@ -176,23 +195,7 @@
 </div>
 
 <style>
-  .seletor {
-    position: relative;
-  }
-
-  .botao-sala {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 6px 10px 6px 0;
-    border: 0;
-    background: none;
-    color: var(--color-giz);
-    font-size: 34px;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-    text-transform: uppercase;
-  }
+  .chamada-atual { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .botao-sala[aria-disabled='true'] {
     opacity: 0.6;
@@ -208,11 +211,10 @@
   }
 
   .menu {
-    position: absolute;
-    top: 52px;
-    left: -6px;
+    position: fixed;
     z-index: 6;
-    min-width: 200px;
+    width: min(248px, calc(100vw - 16px));
+    overflow-y: auto;
     padding: 6px;
     border-radius: 12px;
     background: var(--color-placa);

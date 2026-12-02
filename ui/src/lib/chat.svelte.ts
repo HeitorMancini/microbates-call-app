@@ -41,6 +41,7 @@ export class ChatStore {
   chats = $state<Record<string, ChatDaRoda>>({});
   /** Roda cujo chat está visível agora (na call ou na home); `null` se nenhum. */
   openId = $state<string | null>(null);
+  #janelaCallId: string | null = null;
 
   #api: AuthedRequest;
   #rodas: RodaStore;
@@ -126,7 +127,7 @@ export class ChatStore {
     } finally {
       this.#patch(rodaId, { loading: false });
     }
-    if (this.openId === rodaId) this.#marcarLida(rodaId);
+    if (this.#estaAberto(rodaId)) this.#marcarLida(rodaId);
   }
 
   async loadOlder(rodaId: string): Promise<void> {
@@ -148,14 +149,27 @@ export class ChatStore {
   }
 
   /** Abre/fecha o chat visível; abrir carrega o histórico e zera as não lidas uma única vez. */
-  setOpen(rodaId: string, open: boolean): void {
+  setOpen(rodaId: string, open: boolean, origem?: 'janela-call'): void {
+    if (origem === 'janela-call') {
+      if (open) this.#janelaCallId = rodaId;
+      else if (this.#janelaCallId === rodaId) this.#janelaCallId = null;
+    } else {
+      if (open) this.openId = rodaId;
+      else if (this.openId === rodaId) this.openId = null;
+    }
     if (!open) {
-      if (this.openId === rodaId) this.openId = null;
       return;
     }
-    this.openId = rodaId;
     if (!this.chatOf(rodaId).loaded) void this.load(rodaId);
     else this.#marcarLida(rodaId);
+  }
+
+  fecharChatDaJanela() {
+    this.#janelaCallId = null;
+  }
+
+  #estaAberto(rodaId: string) {
+    return this.openId === rodaId || this.#janelaCallId === rodaId;
   }
 
   #marcarLida(rodaId: string) {
@@ -208,7 +222,7 @@ export class ChatStore {
       });
       this.#trocarLocal(rodaId, local.id, null);
       this.#merge(rodaId, [confirmada]);
-      if (this.openId === rodaId) this.#marcarLida(rodaId);
+      if (this.#estaAberto(rodaId)) this.#marcarLida(rodaId);
       return true;
     } catch (err) {
       if (this.#aoPerder(rodaId, err)) return false;
@@ -248,7 +262,7 @@ export class ChatStore {
             },
           ]);
         }
-        if (this.openId === event.rodaId) {
+        if (this.#estaAberto(event.rodaId)) {
           if (chat?.loaded) this.#marcarLida(event.rodaId);
         } else if (event.senderId !== this.#self()?.id) {
           this.#rodas.setUnread(event.rodaId, this.unreadOf(event.rodaId) + 1);

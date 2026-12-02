@@ -57,10 +57,12 @@ describe('RoomScreen', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Call 1' })).toBeInTheDocument();
   });
 
-  it('tem os marcos main (palco) e footer (controles)', async () => {
+  it('identifica palco, ilha de controles e chat separadamente', async () => {
     await setup();
     expect(screen.getByRole('main', { name: 'Sala Call 1' })).toBeInTheDocument();
-    expect(screen.getByRole('contentinfo')).toBeInTheDocument();
+    const ilha = screen.getByRole('group', { name: 'Controles da chamada' });
+    expect(ilha).toBeInTheDocument();
+    expect(ilha).not.toContainElement(screen.getByRole('button', { name: 'Abrir chat de texto' }));
   });
 
   it('Configurações abre Configurações', async () => {
@@ -120,7 +122,7 @@ describe('RoomScreen', () => {
 
   it('trocar no seletor muda de sala', async () => {
     const { user } = await setup();
-    await user.click(screen.getByRole('button', { name: 'Call 1' }));
+    await user.click(screen.getByRole('button', { name: 'Trocar chamada: Call 1' }));
     await user.click(screen.getByRole('menuitemradio', { name: 'Call 2' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Call 2' })).toBeInTheDocument();
   });
@@ -180,7 +182,7 @@ describe('RoomScreen', () => {
   it('chamadas novas do dono aparecem no seletor da roda ao vivo', async () => {
     const { rodas, user } = await setup();
     rodas.rodas = [{ ...roda, calls: [...roda.calls, { id: 'call-4', rodaId: roda.id, name: 'Call 4', position: 3 }] }];
-    await user.click(screen.getByRole('button', { name: 'Call 1' }));
+    await user.click(screen.getByRole('button', { name: 'Trocar chamada: Call 1' }));
     expect(await screen.findByRole('menuitemradio', { name: 'Call 4' })).toBeInTheDocument();
   });
 

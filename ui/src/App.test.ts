@@ -9,12 +9,24 @@ import type { RodaEvent } from './lib/types';
 import { criarAuth, criarCall, criarChat, criarRoda } from './test/fabrica';
 import { PreferenciasInterface } from './lib/preferencias-interface.svelte';
 import { animarPara, TRANSICAO_INTERFACE } from './lib/janela';
+import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { janelaAuxiliar, servirJanelas } from './lib/janelas-auxiliares.svelte';
 
 vi.mock('./lib/janela', async (original) => ({
   ...await original<typeof import('./lib/janela')>(),
   animarPara: vi.fn(async () => {}),
 }));
 vi.mock('svelte/motion', () => ({ prefersReducedMotion: { current: true } }));
+vi.mock('@tauri-apps/api/core', async (original) => ({
+  ...await original<typeof import('@tauri-apps/api/core')>(),
+  isTauri: vi.fn(() => false),
+}));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('./lib/janelas-auxiliares.svelte', () => ({
+  janelaAuxiliar: vi.fn(async () => {}),
+  servirJanelas: vi.fn(() => () => {}),
+}));
 
 class ResizeObserverFalso {
   observe() {}
@@ -93,32 +105,64 @@ describe('App', () => {
     );
   });
 
-  it('modo escolhido na call só redimensiona a home ao voltar', async () => {
+  it('recolhe a call e volta sem redimensionar nem sair da conversa', async () => {
     const h = await montar();
     await screen.findByRole('heading', { level: 1, name: 'Geral' });
     const sair = vi.spyOn(h.store, 'leave');
     vi.mocked(animarPara).mockClear();
-    h.preferencias.setModo('compacta');
-    await tick();
-    expect(animarPara).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole('button', { name: 'Ver rodas (a call continua)' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Voltar à home' }));
     await screen.findByRole('heading', { name: 'Suas rodas' });
     expect(sair).not.toHaveBeenCalled();
     expect(h.store.presente).toBe(true);
-    expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { ...TRANSICAO_INTERFACE, minimo: null, redimensionavel: false },
-    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    await screen.findByRole('heading', { level: 1, name: 'Geral' });
+    expect(animarPara).not.toHaveBeenCalled();
   });
 
   it('modo alterado durante fechamento não fica obsoleto', async () => {
     const h = await montar();
     await screen.findByRole('heading', { level: 1, name: 'Geral' });
-    await fireEvent.click(screen.getByRole('button', { name: 'Ver rodas (a call continua)' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Voltar à home' }));
     h.preferencias.setModo('compacta');
     await screen.findByRole('heading', { name: 'Suas rodas' });
     await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
       { width: 400, height: 700 }, { ...TRANSICAO_INTERFACE, minimo: null, redimensionavel: false },
     ));
+  });
+
+  it.each(['compacta', 'expandida'] as const)('fecha e reabre a janela de call sem sair no modo %s', async (modo) => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(janelaAuxiliar).mockClear();
+    vi.mocked(listen).mockClear();
+    vi.mocked(servirJanelas).mockClear();
+    try {
+      const preferencias = new PreferenciasInterface(null);
+      preferencias.setModo(modo);
+      const { store } = await montar(true, preferencias);
+      const sair = vi.spyOn(store, 'leave');
+      if (modo === 'expandida') {
+        await fireEvent.click(await screen.findByRole('button', { name: 'Abrir em outra janela' }));
+      }
+      await vi.waitFor(() => expect(janelaAuxiliar).toHaveBeenCalledWith('call', true));
+      const fechado = vi.mocked(listen).mock.lastCall?.[1];
+      fechado?.({ event: 'auxiliar-fechada', id: 0, payload: 'call' });
+      await tick();
+      expect(sair).not.toHaveBeenCalled();
+      vi.mocked(janelaAuxiliar).mockClear();
+      await fireEvent.click(await screen.findByRole('button', { name: 'Voltar' }));
+      await vi.waitFor(() => expect(janelaAuxiliar).toHaveBeenCalledWith('call', true));
+      expect(store.presente).toBe(true);
+      if (modo === 'expandida') {
+        vi.mocked(servirJanelas).mock.lastCall?.[1].integrar();
+        expect(await screen.findByRole('button', { name: 'Abrir em outra janela' })).toBeInTheDocument();
+        expect(sair).not.toHaveBeenCalled();
+      } else {
+        await fireEvent.click(screen.getByRole('button', { name: 'Configurações' }));
+        expect(janelaAuxiliar).toHaveBeenCalledWith('configuracoes', true);
+      }
+    } finally {
+      vi.mocked(isTauri).mockReturnValue(false);
+    }
   });
   it('RodaDeleted_returns_to_home_with_notice', async () => {
     const { rodas, store } = await montar();

@@ -1,7 +1,9 @@
 import { mount } from 'svelte';
+import { isTauri } from '@tauri-apps/api/core';
 import './app.css';
 import 'blobatar/motion.css';
 import App from './App.svelte';
+import JanelaAuxiliar from './JanelaAuxiliar.svelte';
 import { createBackend } from './lib/api';
 import { AuthStore } from './lib/auth.svelte';
 import { ChatStore } from './lib/chat.svelte';
@@ -10,6 +12,7 @@ import { PresenceStore, RodaStore } from './lib/rodas.svelte';
 import { createAuthedRequest } from './lib/serverApi';
 import { RoomStore } from './lib/room.svelte';
 import { DEFAULT_SERVER_URL } from './lib/types';
+import { espelharSessao } from './lib/janelas-auxiliares.svelte';
 
 const backend = createBackend();
 const serverUrl = DEFAULT_SERVER_URL;
@@ -32,9 +35,15 @@ const chat = new ChatStore(serverUrl, (forceRefresh) => auth.accessToken(forceRe
   self: () => (auth.user ? { id: auth.user.id, displayName: auth.user.displayName } : null),
 });
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-  props: { auth, rodas, presence, store, chat },
-});
+const target = document.getElementById('app')!;
+const tipo = isTauri() ? (await import('@tauri-apps/api/window')).getCurrentWindow().label : 'main';
+const sessao = { auth, rodas, store, chat };
 
-export default app;
+if (tipo === 'call' || tipo === 'configuracoes') {
+  const { inicio, integrar, configurar } = espelharSessao(sessao);
+  void inicio.then(() => mount(JanelaAuxiliar, {
+    target, props: { ...sessao, tipo, onintegrar: integrar, onconfiguracoes: configurar },
+  }));
+} else {
+  mount(App, { target, props: { ...sessao, presence } });
+}

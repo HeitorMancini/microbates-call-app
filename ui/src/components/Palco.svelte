@@ -16,6 +16,7 @@
     onvolume,
     auth,
     avatarKeyOf,
+    modo = $bindable<Modo>('roda'),
   }: {
     auth?: AuthStore;
     avatarKeyOf?: (id: string) => string | null | undefined;
@@ -23,6 +24,7 @@
     backend: Backend;
     volumeOf?: (id: string) => number;
     onvolume?: (id: string, percent: number) => void;
+    modo?: Modo;
   } = $props();
 
   // Metade do corpo do avatar (96px/46px no Blob), para centrar no ponto da roda.
@@ -57,20 +59,13 @@
   const compartilhando = $derived(participants.filter((p) => p.sharingScreen));
   const temTela = $derived(compartilhando.length > 0);
 
-  let modo = $state<Modo>('roda');
   let assistindo = $state<string | null>(null);
-  let anteriorCompartilhando = 0;
-
-  // Palco entra quando alguém começa a compartilhar (0 → ≥1) e sai quando o
-  // último para (≥1 → 0); quem se assiste cai para o próximo que ainda compartilha.
+  // A tela começa no meio da roda; o palco maior só entra por ação explícita.
   $effect(() => {
     const lista = compartilhando;
-    if (anteriorCompartilhando === 0 && lista.length > 0) modo = 'palco';
-    else if (anteriorCompartilhando > 0 && lista.length === 0) modo = 'roda';
-    anteriorCompartilhando = lista.length;
-
     const atual = untrack(() => assistindo);
     if (lista.length === 0) {
+      modo = 'roda';
       if (atual !== null) assistindo = null;
     } else if (!atual || !lista.some((p) => p.id === atual)) {
       assistindo = lista[0].id;
@@ -107,13 +102,6 @@
     if (pequena && !(e.target as Element).closest('button')) modo = 'palco';
   }
 
-  function voltarParaRoda() {
-    modo = 'roda';
-  }
-
-  function voltarParaPalco() {
-    modo = 'palco';
-  }
 
   // Ajuste de volume: o blob escolhido vai para o centro, o resto escurece.
   let ajustando = $state<string | null>(null);
@@ -186,7 +174,7 @@
       style="left: {layout.tela.x}px; top: {layout.tela.y}px; width: {layout.tela.w}px; height: {layout.tela.h}px"
       onclick={aoClicarNaTela}
     >
-      <ScreenViewer {backend} {sharer} {pequena} onroda={voltarParaRoda} onampliar={voltarParaPalco} />
+      <ScreenViewer {backend} {sharer} {pequena} onalternar={() => (modo = pequena ? 'palco' : 'roda')} />
     </div>
   {/if}
 </div>
@@ -271,10 +259,7 @@
     position: absolute;
     z-index: 0;
     isolation: isolate;
-    pointer-events: auto;
-    border-radius: var(--radius-painel);
-    overflow: hidden;
-    background: var(--color-casco);
+    pointer-events: none;
     transition:
       left 650ms cubic-bezier(0.2, 0.8, 0.2, 1),
       top 650ms cubic-bezier(0.2, 0.8, 0.2, 1),
