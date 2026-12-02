@@ -8,7 +8,7 @@ import { RoomStore } from './lib/room.svelte';
 import type { RodaEvent } from './lib/types';
 import { criarAuth, criarCall, criarChat, criarRoda } from './test/fabrica';
 import { PreferenciasInterface } from './lib/preferencias-interface.svelte';
-import { animarPara } from './lib/janela';
+import { animarPara, TRANSICAO_INTERFACE } from './lib/janela';
 
 vi.mock('./lib/janela', async (original) => ({
   ...await original<typeof import('./lib/janela')>(),
@@ -47,21 +47,21 @@ async function montar(entrar = true, preferencias = new PreferenciasInterface(nu
 }
 
 describe('App', () => {
-  it('mantém uma assinatura ao trocar entre carregamento, entrada, home e call', async () => {
+  it('mostra a assinatura só na entrada ao trocar entre carregamento, entrada, home e call', async () => {
     const h = await montar(false);
-    const conferir = () => expect(screen.getAllByText('desenvolvido por Microbates "Company"')).toHaveLength(1);
-    conferir();
+    const assinaturas = () => screen.queryAllByText('desenvolvido por Microbates "Company"');
+    expect(assinaturas()).toHaveLength(0);
     h.auth.status = 'checking';
-    await tick();
-    conferir();
+    await screen.findByRole('status');
+    expect(assinaturas()).toHaveLength(0);
     h.auth.status = 'signedOut';
-    await tick();
-    conferir();
+    await screen.findByRole('button', { name: 'Entrar' });
+    expect(assinaturas()).toHaveLength(1);
     h.auth.status = 'signedIn';
     await tick();
     await h.store.join(h.roda, h.roda.calls[0], 'ws://h');
     await screen.findByRole('heading', { level: 1, name: 'Geral' });
-    conferir();
+    expect(assinaturas()).toHaveLength(0);
   });
 
   it('home reage ao formato e logout restaura entrada sem maximizar', async () => {
@@ -69,21 +69,27 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Maximizar' })).toBeInTheDocument();
     h.preferencias.setModo('compacta');
     await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { ...TRANSICAO_INTERFACE, minimo: null, redimensionavel: false },
     ));
-    expect(screen.queryByRole('button', { name: 'Maximizar' })).toBeNull();
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Maximizar' })).toBeNull());
+    h.preferencias.setModo('expandida');
+    await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
+      { width: 960, height: 620 },
+      { ...TRANSICAO_INTERFACE, minimo: { width: 720, height: 520 }, redimensionavel: true },
+    ));
     const conta = h.auth.user;
     await h.auth.signOut();
     await screen.findByRole('button', { name: 'Entrar' });
     expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { ...TRANSICAO_INTERFACE, minimo: null, redimensionavel: false },
     );
     expect(screen.queryByRole('button', { name: 'Maximizar' })).toBeNull();
     h.auth.user = conta;
     h.auth.status = 'signedIn';
     await screen.findByRole('heading', { name: 'Suas rodas' });
     expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+      { width: 960, height: 620 },
+      { ...TRANSICAO_INTERFACE, minimo: { width: 720, height: 520 }, redimensionavel: true },
     );
   });
 
@@ -100,7 +106,7 @@ describe('App', () => {
     expect(sair).not.toHaveBeenCalled();
     expect(h.store.presente).toBe(true);
     expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { ...TRANSICAO_INTERFACE, minimo: null, redimensionavel: false },
     );
   });
 
@@ -111,7 +117,7 @@ describe('App', () => {
     h.preferencias.setModo('compacta');
     await screen.findByRole('heading', { name: 'Suas rodas' });
     await vi.waitFor(() => expect(animarPara).toHaveBeenLastCalledWith(
-      { width: 400, height: 700 }, { duracao: 280, minimo: null, redimensionavel: false },
+      { width: 400, height: 700 }, { ...TRANSICAO_INTERFACE, minimo: null, redimensionavel: false },
     ));
   });
   it('RodaDeleted_returns_to_home_with_notice', async () => {

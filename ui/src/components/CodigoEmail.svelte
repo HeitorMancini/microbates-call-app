@@ -88,7 +88,6 @@
   input { width:100%; min-width:0; height:54px; padding:0; border:1px solid var(--color-trilho);
     border-radius:var(--radius-botao); background:var(--color-casco); color:var(--color-giz);
     font:600 1.5rem/1 monospace; text-align:center; caret-color:var(--color-valvula); }
-  input:focus-visible { outline:2px solid var(--color-valvula); outline-offset:2px; }
   input[aria-invalid='true'] { border-color:var(--color-corte); }
   input:disabled { opacity:.6; }
   .erro { color:var(--color-corte); font-size:.875rem; line-height:1.5; margin:.75rem 0 0; }

@@ -7,8 +7,9 @@
     title,
     id,
     largo = false,
+    barraNaBorda = false,
     children,
-  }: { open?: boolean; title: string; id: string; largo?: boolean; children: Snippet } = $props();
+  }: { open?: boolean; title: string; id: string; largo?: boolean; barraNaBorda?: boolean; children: Snippet } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
 
@@ -38,7 +39,7 @@
     </button>
   </div>
   {#if open}
-    <div class="dialogo-conteudo">
+    <div class="dialogo-conteudo" class:barra-na-borda={barraNaBorda}>
       {@render children()}
     </div>
   {/if}
@@ -49,6 +50,12 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+
+  .barra-na-borda {
+    margin-inline: -6px -1rem;
+    padding-inline: 6px 1rem;
+    padding-block: 6px;
   }
 
   .painel-dialogo.largo {

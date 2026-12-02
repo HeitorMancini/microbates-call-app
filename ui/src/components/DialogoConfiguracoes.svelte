@@ -40,55 +40,79 @@
   const dono = $derived(roda?.role === 'owner');
 </script>
 
-<Dialog bind:open id="dispositivos" title="Configurações">
-  {#if roda}
-    <section class="roda" aria-label="Roda {roda.name}">
-      <h3>Roda · {roda.name}</h3>
-      <div class="acoes">
-        <button type="button" class="botao" onclick={() => onconvidar?.()}>Convidar</button>
-        {#if dono}
-          <button
-            type="button"
-            class="botao perigo"
-            onclick={() => (confirmando === 'excluir' ? onexcluir?.() : (confirmando = 'excluir'))}
-          >
-            {confirmando === 'excluir' ? 'Confirmar: excluir para todos' : 'Excluir roda'}
-          </button>
-        {:else}
-          <button
-            type="button"
-            class="botao perigo"
-            onclick={() => (confirmando === 'sair' ? onsair?.() : (confirmando = 'sair'))}
-          >
-            {confirmando === 'sair' ? 'Confirmar: sair da roda' : 'Sair da roda'}
-          </button>
+<Dialog bind:open id="dispositivos" title="Configurações" barraNaBorda>
+  <div class="configuracoes">
+    {#if roda}
+      <section class="secao-configuracoes" aria-label="Roda {roda.name}">
+        <h3><span>Roda · {roda.name}</span></h3>
+        <div class="acoes">
+          <button type="button" class="botao" onclick={() => onconvidar?.()}>Convidar</button>
+          {#if dono}
+            <button
+              type="button"
+              class="botao perigo"
+              onclick={() => (confirmando === 'excluir' ? onexcluir?.() : (confirmando = 'excluir'))}
+            >
+              {confirmando === 'excluir' ? 'Confirmar: excluir para todos' : 'Excluir roda'}
+            </button>
+          {:else}
+            <button
+              type="button"
+              class="botao perigo"
+              onclick={() => (confirmando === 'sair' ? onsair?.() : (confirmando = 'sair'))}
+            >
+              {confirmando === 'sair' ? 'Confirmar: sair da roda' : 'Sair da roda'}
+            </button>
+          {/if}
+        </div>
+        {#if erro}
+          <p class="erro" role="alert">{erro}</p>
         {/if}
-      </div>
-      {#if erro}
-        <p class="erro" role="alert">{erro}</p>
-      {/if}
-    </section>
-  {/if}
-  <AparenciaConfiguracoes {auth} {preferencias} />
-  <DeviceSettings {store} onDone={() => (open = false)} />
+      </section>
+    {/if}
+    <AparenciaConfiguracoes {auth} {preferencias} />
+    <DeviceSettings {store} onDone={() => (open = false)} />
+  </div>
 </Dialog>
 
 <style>
-  .roda {
+  .configuracoes {
     display: grid;
-    gap: 10px;
-    margin-bottom: 20px;
-    padding-bottom: 16px;
-    border-bottom: 1px solid var(--color-trilho);
+    gap: 28px;
   }
 
-  h3 {
+  .configuracoes :global(.secao-configuracoes) {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+  }
+
+  .configuracoes :global(.secao-configuracoes > h3) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
-    font-size: 14px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--color-nevoa);
+    overflow-wrap: anywhere;
+  }
+
+  .configuracoes :global(.secao-configuracoes > h3)::before,
+  .configuracoes :global(.secao-configuracoes > h3)::after {
+    content: '';
+    height: 1px;
+    background: var(--color-trilho);
+  }
+
+  .configuracoes :global(.secao-configuracoes > h3)::before {
+    flex: 0 0 8px;
+  }
+
+  .configuracoes :global(.secao-configuracoes > h3)::after {
+    flex: 1 0 12px;
   }
 
   .acoes {

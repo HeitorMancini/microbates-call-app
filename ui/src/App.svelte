@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import AuthScreen from './components/AuthScreen.svelte';
   import ConviteRecebido from './components/ConviteRecebido.svelte';
   import ControlesJanela from './components/ControlesJanela.svelte';
-  import CreditoMicrobates from './components/CreditoMicrobates.svelte';
   import FundoAscii from './components/FundoAscii.svelte';
   import HomeScreen from './components/HomeScreen.svelte';
   import LogoMicro from './components/LogoMicro.svelte';
@@ -12,7 +11,7 @@
   import type { AuthStore } from './lib/auth.svelte';
   import type { ChatStore } from './lib/chat.svelte';
   import { conviteDoHash } from './lib/convite';
-  import { animarPara, configuracaoHome, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_SALA } from './lib/janela';
+  import { alternarMaximizar, animarPara, configuracaoHome, MINIMO_SALA, TAMANHO_ENTRADA, TAMANHO_SALA, TRANSICAO_INTERFACE } from './lib/janela';
   import { preferenciasInterface, type PreferenciasInterface } from './lib/preferencias-interface.svelte';
   import type { PresenceStore, RodaStore } from './lib/rodas.svelte';
   import type { RoomStore } from './lib/room.svelte';
@@ -29,12 +28,7 @@
     preferencias = preferenciasInterface,
   }: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore; chat: ChatStore; preferencias?: PreferenciasInterface } = $props();
 
-  type FaseSala = 'entrada' | 'abrindo' | 'sala' | 'fechando';
-  const DISSOLVER_MS = 380;
   const nativa = isTauri();
-
-  let faseSala = $state<FaseSala>('entrada');
-  let rodada = 0;
 
   /** Com uma call ativa, o usuário pode estar vendo a home (a call segue rodando). */
   let naHome = $state(false);
@@ -45,8 +39,7 @@
   /** Código de convite pendente (`#/convite/<code>`), lido uma vez no início e mantido
    * em memória até ser resolvido — sobrevive à troca entre login e cadastro. */
   let conviteCodigo = $state<string | null>(null);
-
-  const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let conviteAceito = $state(false);
 
   $effect(() => {
     const usuario = auth.status === 'signedIn' ? auth.user : null;
@@ -80,11 +73,9 @@
   });
 
   function conviteResolvido() {
-    conviteCodigo = null;
+    conviteAceito = true;
   }
 
-  // Coreografia: entrar dissolve a home e expande a janela até a chamada;
-  // sair (ou ir para a home com a call ativa) escurece a chamada e volta ao tamanho da home.
   $effect(() => {
     if (!store.presente) naHome = false;
   });
@@ -114,47 +105,95 @@
     untrack(() => void store.applyCallRemoved(atual.id, viva.calls));
   });
 
-  const dentro = $derived(store.presente && !naHome);
+  const destino = $derived(
+    auth.status === 'checking' ? 'checando'
+      : auth.status === 'signedOut' ? 'entrada'
+      : store.presente && !naHome ? 'sala'
+      : conviteCodigo && !conviteAceito ? 'convite'
+      : preferencias.modo,
+  );
+  let telaVisivel = $state(untrack(() => destino));
+  let cenarioVisivel = $state(untrack(() => destino));
+  let modoVisivel = $state(untrack(() => preferencias.modo));
+  let oculta = $state(false);
+  let camada: HTMLDivElement;
+  let moldura: HTMLDivElement | undefined = $state();
+  let rodada = 0;
+  let tamanhoSolicitado: 'entrada' | 'sala' | 'compacta' | 'expandida' | undefined;
+  let redimensionamento: Promise<void> | undefined;
 
-  $effect(() => {
-    const d = dentro;
-    untrack(() => coreografar(d));
-  });
-
-  function tamanhoFora(modo = preferencias.modo) {
-    if (auth.status !== 'signedIn') return animarPara(TAMANHO_ENTRADA, { minimo: null, redimensionavel: false });
-    const { alvo, opcoes } = configuracaoHome(modo);
-    return animarPara(alvo, opcoes);
+  function redimensionar(tela: typeof destino) {
+    if (tela === 'checando') return;
+    const tamanho = tela === 'convite' ? preferencias.modo : tela;
+    if (tamanho === tamanhoSolicitado) return redimensionamento;
+    tamanhoSolicitado = tamanho;
+    const { alvo, opcoes } = tamanho === 'entrada'
+      ? { alvo: TAMANHO_ENTRADA, opcoes: { minimo: null, redimensionavel: false } }
+      : tamanho === 'sala'
+        ? { alvo: TAMANHO_SALA, opcoes: { minimo: MINIMO_SALA, redimensionavel: true } }
+        : configuracaoHome(tamanho);
+    redimensionamento = animarPara(alvo, { ...opcoes, ...TRANSICAO_INTERFACE });
+    return redimensionamento;
   }
 
-  // Entrar/sair da conta fora da call troca a janela entre o card de entrada e a home.
-  $effect(() => {
-    const status = auth.status;
-    const modo = preferencias.modo;
-    const fase = faseSala;
-    untrack(() => {
-      if (fase === 'entrada' && status !== 'checking') void tamanhoFora(modo);
-    });
-  });
+  async function aguardarMoldura() {
+    await tick();
+    const animacoes = moldura?.getAnimations?.() ?? [];
+    await Promise.all(animacoes.filter((animacao) =>
+      'transitionProperty' in animacao &&
+      ['width', 'height', 'border-radius', 'border-color', 'background-color'].includes(String(animacao.transitionProperty)),
+    ).map((animacao) => animacao.finished.catch(() => {})));
+  }
 
-  function coreografar(dentro: boolean) {
+  function elementosDaTela() {
+    return camada.querySelectorAll<HTMLElement>('.tela-conteudo, dialog[open]');
+  }
+
+  async function coreografar(tela: typeof destino, maximizar = false) {
     const atual = ++rodada;
-    void (async () => {
-      if (dentro && (faseSala === 'entrada' || faseSala === 'fechando')) {
-        faseSala = 'abrindo';
-        await esperar(DISSOLVER_MS);
-        if (rodada !== atual) return;
-        await animarPara(TAMANHO_SALA, { minimo: MINIMO_SALA, redimensionavel: true });
-        if (rodada === atual) faseSala = 'sala';
-      } else if (!dentro && (faseSala === 'sala' || faseSala === 'abrindo')) {
-        faseSala = 'fechando';
-        await esperar(DISSOLVER_MS);
-        if (rodada !== atual) return;
-        await tamanhoFora();
-        if (rodada === atual) faseSala = 'entrada';
-      }
-    })();
+    if (!maximizar && telaVisivel === tela && !oculta) {
+      await redimensionar(tela);
+      return;
+    }
+
+    oculta = true;
+    await tick();
+    await Promise.all(Array.from(elementosDaTela()).flatMap((elemento) =>
+      (elemento.getAnimations?.() ?? []).filter((animacao) =>
+        'transitionProperty' in animacao && animacao.transitionProperty === 'opacity',
+      ).map((animacao) => animacao.finished.catch(() => {}))));
+    if (atual !== rodada) return;
+
+    cenarioVisivel = tela;
+    if (maximizar) {
+      await alternarMaximizar();
+    } else {
+      const trocarModo = moldura && (tela === 'compacta' || tela === 'expandida');
+      if (trocarModo) modoVisivel = tela;
+      await Promise.all([
+        redimensionar(tela),
+        trocarModo ? aguardarMoldura() : undefined,
+      ]);
+    }
+
+    if (atual !== rodada) return;
+    telaVisivel = tela;
+    if (tela === 'compacta' || tela === 'expandida') modoVisivel = tela;
+    await tick();
+    if (atual !== rodada) return;
+    // Registra a opacidade inicial mesmo se a tela acabou de ser montada.
+    for (const elemento of elementosDaTela()) void getComputedStyle(elemento).opacity;
+    oculta = false;
   }
+
+  function maximizarJanela() {
+    if (nativa && !oculta) void coreografar(destino, true);
+  }
+
+  $effect(() => {
+    const proxima = destino;
+    untrack(() => void coreografar(proxima));
+  });
 
   // Abrir uma call a partir de um cartão: se já há outra call ativa, sai dela antes
   // (o LiveKit é uma sala por vez).
@@ -178,67 +217,108 @@
     }
   }
 
-  const naSala = $derived(faseSala === 'sala' || faseSala === 'fechando');
+  const naSala = $derived(telaVisivel === 'sala');
+  const naHomeVisivel = $derived(telaVisivel === 'compacta' || telaVisivel === 'expandida');
+  const cenarioHome = $derived(cenarioVisivel === 'compacta' || cenarioVisivel === 'expandida');
 </script>
 
-{#if store.backend.kind === 'mock' && naSala}
-  <p class="modo-teste">Modo de demonstração: participantes e imagens simulados.</p>
-{/if}
-
-<div class="camada-fundo" style:opacity={auth.status === 'signedIn' && !naSala && !conviteCodigo ? 0.42 : 1}>
-  <FundoAscii escuro={naSala || faseSala === 'abrindo' || auth.status === 'signedIn'} redimensionando={estadoTransicao.ativa} />
+<div class="camada-fundo" style:opacity={cenarioHome ? 0.42 : 1}
+  style:--duracao-interface="{TRANSICAO_INTERFACE.duracao}ms">
+  <FundoAscii escuro={cenarioHome || cenarioVisivel === 'sala' || cenarioVisivel === 'convite'}
+    redimensionando={estadoTransicao.ativa} tamanho={estadoTransicao.tamanho} />
 </div>
-{#if store.backend.kind !== 'web' && (naSala || auth.status !== 'signedIn' || conviteCodigo)}
-  <ControlesJanela maximizar={naSala || (auth.status === 'signedIn' && preferencias.modo === 'expandida')} />
-{/if}
 
-{#if naSala}
-  <div class="tela sala" class:fechando={faseSala === 'fechando'}>
-    <RoomScreen {store} {auth} {rodas} {chat} {preferencias} onrodas={() => (naHome = true)} />
-    <CreditoMicrobates />
-  </div>
-{:else if auth.status === 'checking'}
-  <div class="tela">
-    <main class="checando">
-      <h1 class="sr-only">μChat</h1>
-      <LogoMicro tamanho={90} />
-      <p role="status">{auth.error ?? 'Carregando…'}</p>
-    </main>
-    <CreditoMicrobates />
-  </div>
-{:else if auth.status === 'signedOut'}
-  <div class="tela">
-    <AuthScreen {auth} saindo={faseSala === 'abrindo'} />
-  </div>
-{:else if conviteCodigo}
-  <div class="tela">
-    <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
-    <CreditoMicrobates />
-  </div>
-{:else}
-  <div class="tela area-interface">
-    <div class="janela-home" class:compacta={preferencias.modo === 'compacta'} class:nativa>
-    {#if store.backend.kind !== 'web'}
-      <ControlesJanela ancorado maximizar={preferencias.modo === 'expandida'} />
-    {/if}
-    <HomeScreen
-      {auth}
-      {rodas}
-      {presence}
-      {store}
-      {chat}
-      {preferencias}
-      bind:aviso
-      onentrar={(roda, call) => void entrarNaCall(roda, call)}
-      onvoltar={() => (naHome = false)}
-    />
-    <CreditoMicrobates />
+<div class="conteudo-tela" class:oculta class:nativa bind:this={camada}>
+  {#if store.backend.kind === 'mock' && naSala}
+    <p class="modo-teste tela-conteudo">Modo de demonstração: participantes e imagens simulados.</p>
+  {/if}
+
+  {#if store.backend.kind !== 'web' && !naHomeVisivel}
+    <div class="tela-conteudo controles-soltos">
+      <ControlesJanela maximizar={naSala || (telaVisivel === 'convite' && preferencias.modo === 'expandida')} onmaximizar={maximizarJanela} />
     </div>
-  </div>
-{/if}
+  {/if}
+
+  {#if naSala}
+    <div class="tela tela-conteudo sala">
+      <RoomScreen {store} {auth} {rodas} {chat} {preferencias} onmaximizar={maximizarJanela} onrodas={() => (naHome = true)} />
+    </div>
+  {:else if telaVisivel === 'checando'}
+    <div class="tela tela-conteudo">
+      <main class="checando">
+        <h1 class="sr-only">μChat</h1>
+        <LogoMicro tamanho={90} />
+        <p role="status">{auth.error ?? 'Carregando…'}</p>
+      </main>
+    </div>
+  {:else if telaVisivel === 'entrada'}
+    <div class="tela tela-conteudo">
+      <AuthScreen {auth} />
+    </div>
+  {:else if telaVisivel === 'convite' && conviteCodigo}
+    <div class="tela tela-conteudo">
+      <ConviteRecebido {rodas} code={conviteCodigo} ondone={conviteResolvido} />
+    </div>
+  {:else}
+    <div class="tela area-interface">
+      <div class="janela-home" class:compacta={modoVisivel === 'compacta'} class:nativa bind:this={moldura}
+        style:--duracao-interface="{TRANSICAO_INTERFACE.duracao}ms">
+        <div class="tela-conteudo conteudo-home">
+          {#if store.backend.kind !== 'web'}
+            <ControlesJanela ancorado maximizar={modoVisivel === 'expandida'} onmaximizar={maximizarJanela} />
+          {/if}
+          <HomeScreen
+            {auth}
+            {rodas}
+            {presence}
+            {store}
+            {chat}
+            {preferencias}
+            {modoVisivel}
+            onmaximizar={maximizarJanela}
+            bind:aviso
+            onentrar={(roda, call) => void entrarNaCall(roda, call)}
+            onvoltar={() => (naHome = false)}
+          />
+        </div>
+      </div>
+    </div>
+  {/if}
+</div>
 
 <style>
-  .camada-fundo { position: fixed; inset: 0; pointer-events: none; }
+  .camada-fundo {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    transition: opacity var(--duracao-interface) ease-in-out;
+  }
+
+  .conteudo-tela, .conteudo-home { height: 100%; }
+  .controles-soltos { position: relative; z-index: 20; }
+
+  .conteudo-tela.nativa::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    border: 1px solid rgb(255 255 255 / 0.10);
+    pointer-events: none;
+    z-index: 21;
+  }
+
+  .tela-conteudo,
+  .conteudo-tela :global(dialog[open]),
+  .conteudo-tela :global(dialog[open]::backdrop) {
+    transition: opacity 200ms ease-out;
+  }
+
+  .oculta .tela-conteudo,
+  .oculta :global(dialog[open]),
+  .oculta :global(dialog[open]::backdrop) {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease-in;
+  }
 
   .tela {
     position: relative;
@@ -256,7 +336,13 @@
     box-sizing: border-box;
     border: 1px solid transparent;
     border-radius: 0;
-    transition: width 420ms var(--ease-saida), height 420ms var(--ease-saida), border-radius 420ms var(--ease-saida);
+    --ease-interface: cubic-bezier(0.333, 0, 0.667, 1);
+    transition:
+      width var(--duracao-interface) var(--ease-interface),
+      height var(--duracao-interface) var(--ease-interface),
+      border-radius var(--duracao-interface) var(--ease-interface),
+      border-color var(--duracao-interface) ease-in-out,
+      background-color var(--duracao-interface) ease-in-out;
   }
   .janela-home.compacta {
     width: min(400px, calc(100% - 24px));
@@ -267,22 +353,6 @@
     background: rgb(11 11 13 / 0.72);
   }
   .janela-home.compacta.nativa { width: 100%; height: 100%; border-radius: 8px; }
-
-  .sala {
-    animation: abrir 420ms var(--ease-saida);
-    transition: opacity 360ms ease;
-  }
-
-  .fechando {
-    opacity: 0;
-  }
-
-  @keyframes abrir {
-    from {
-      opacity: 0;
-      transform: scale(0.96);
-    }
-  }
 
   .modo-teste {
     position: fixed;

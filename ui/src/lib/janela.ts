@@ -17,9 +17,12 @@ export const MINIMO_SALA: Tamanho = { width: 720, height: 520 };
 
 export interface OpcoesJanela {
   duracao?: number;
+  curva?: 'suave';
   minimo?: Tamanho | null;
   redimensionavel: boolean;
 }
+
+export const TRANSICAO_INTERFACE = { duracao: 380, curva: 'suave' } as const;
 
 export function configuracaoHome(modo: ModoInterface): { alvo: Tamanho; opcoes: OpcoesJanela } {
   return modo === 'compacta'
@@ -49,7 +52,22 @@ export const alternarMaximizar = () => {
   const numero = pedido;
   fila = fila.then(async () => {
     if (numero === pedido && permiteMaximizar) {
-      await tentar(async () => (await atual()).toggleMaximize());
+      await tentar(async () => {
+        const w = await atual();
+        const maximizada = await w.isMaximized();
+        if (numero !== pedido) return;
+        estadoTransicao.ativa = true;
+        estadoTransicao.tamanho = maximizada ? null : { width: screen.availWidth, height: screen.availHeight };
+        try {
+          await w.toggleMaximize();
+          if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !document.hidden) {
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          }
+        } finally {
+          estadoTransicao.ativa = false;
+          estadoTransicao.tamanho = null;
+        }
+      });
     }
   });
   return fila;
@@ -59,10 +77,10 @@ export const fechar = () => tentar(async () => (await atual()).close());
 const INTERATIVO = 'input, button, select, textarea, a, [role="button"], [data-sem-arrasto]';
 
 /** Ação Svelte: arrastar a janela por áreas vazias do elemento. */
-export function arrastavel(no: HTMLElement, opcoes: { maximizarComDuploClique?: boolean } = {}) {
+export function arrastavel(no: HTMLElement, opcoes: { maximizarComDuploClique?: boolean; onmaximizar?: () => void } = {}) {
   const baixo = (e: MouseEvent) => {
     if (e.button !== 0 || (e.target as Element).closest(INTERATIVO)) return;
-    if (e.detail === 2 && opcoes.maximizarComDuploClique) void alternarMaximizar();
+    if (e.detail === 2 && opcoes.maximizarComDuploClique) void (opcoes.onmaximizar ?? alternarMaximizar)();
     else void tentar(async () => (await atual()).startDragging());
   };
   no.addEventListener('mousedown', baixo);
@@ -72,7 +90,8 @@ export function arrastavel(no: HTMLElement, opcoes: { maximizarComDuploClique?: 
   };
 }
 
-const suave = (t: number) => 1 - (1 - t) ** 4;
+const desacelerar = (t: number) => 1 - (1 - t) ** 4;
+const acelerarEDesacelerar = (t: number) => t * t * (3 - 2 * t);
 
 /**
  * Leva a janela ao tamanho `alvo`, mantendo o mesmo centro (dentro do monitor).
@@ -118,6 +137,7 @@ export function animarPara(alvo: Tamanho, opcoes: OpcoesJanela): Promise<void> {
     const fim = area
       ? { width: Math.min(alvo.width, area.w), height: Math.min(alvo.height, area.h) }
       : alvo;
+    estadoTransicao.tamanho = fim;
     const cx = pos.x + ini.width / 2;
     const cy = pos.y + ini.height / 2;
 
@@ -133,7 +153,10 @@ export function animarPara(alvo: Tamanho, opcoes: OpcoesJanela): Promise<void> {
       return { x: Math.round(x), y: Math.round(y), width, height };
     };
 
-    const duracao = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : (opcoes.duracao ?? 280);
+    const mudaTamanho = Math.round(ini.width) !== fim.width || Math.round(ini.height) !== fim.height;
+    const reduzirMovimento = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const duracao = mudaTamanho && !reduzirMovimento ? (opcoes.duracao ?? 280) : 0;
+    const interpolar = opcoes.curva === 'suave' ? acelerarEDesacelerar : desacelerar;
     const t0 = performance.now();
     await new Promise<void>((resolve, reject) => {
       let pendente: ReturnType<typeof limites> | null = null;
@@ -171,7 +194,7 @@ export function animarPara(alvo: Tamanho, opcoes: OpcoesJanela): Promise<void> {
           return;
         }
         const t = duracao ? Math.min(1, Math.max(0, (agora - t0) / duracao)) : 1;
-        const e = suave(t);
+        const e = interpolar(t);
         pendente = limites(ini.width + (fim.width - ini.width) * e, ini.height + (fim.height - ini.height) * e);
         terminou = t >= 1;
         if (!terminou) raf = requestAnimationFrame(amostrar);
@@ -190,7 +213,10 @@ export function animarPara(alvo: Tamanho, opcoes: OpcoesJanela): Promise<void> {
     await passo(() => w.setResizable(opcoes.redimensionavel));
     });
     } finally {
-      if (numero === pedido) estadoTransicao.ativa = false;
+      if (numero === pedido) {
+        estadoTransicao.ativa = false;
+        estadoTransicao.tamanho = null;
+      }
     }
   };
   fila = fila.then(executar);

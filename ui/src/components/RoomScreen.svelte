@@ -24,7 +24,8 @@
     chat,
     preferencias = preferenciasInterface,
     onrodas,
-  }: { store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore; onrodas?: () => void; preferencias?: PreferenciasInterface } = $props();
+    onmaximizar,
+  }: { store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore; onrodas?: () => void; onmaximizar?: () => void; preferencias?: PreferenciasInterface } = $props();
 
   const STATUS_LABEL: Record<ConnectionStatus, string> = {
     connected: 'Conectado',
@@ -111,7 +112,7 @@
     <Palco participants={store.participants} backend={store.backend} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
   </main>
 
-  <header class="barra" use:arrastavel={{ maximizarComDuploClique: true }}>
+  <header class="barra" use:arrastavel={{ maximizarComDuploClique: true, onmaximizar }}>
     <span class="marca"><b>μ</b>Chat</span>
     <IndicadorAtualizacao {store} />
     {#if store.status !== 'connected'}

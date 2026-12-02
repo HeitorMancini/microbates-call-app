@@ -47,60 +47,67 @@
   ];
 </script>
 
-<div class="campos">
-  {#each groups as group (group.kind)}
-    {@const list = group.kind === 'input' ? store.devices.inputs : store.devices.outputs}
-    {#if !(web && group.kind === 'output' && list.length === 0)}
-    <div class="grupo">
-      <label for="dispositivo-{group.kind}">{group.label}</label>
-      <select
-        id="dispositivo-{group.kind}"
-        class="campo"
-        value={group.kind === 'input' ? store.selectedInput : store.selectedOutput}
-        disabled={list.length === 0}
-        onchange={(e) => store.selectDevice(group.kind, e.currentTarget.value)}
-      >
-        {#each list as device (device.id)}
-          <option value={device.id}>{device.name}</option>
-        {/each}
-      </select>
-    </div>
+<section class="secao-configuracoes" aria-label="Áudio">
+  <h3>Áudio</h3>
+  <div class="campos">
+    {#each groups as group (group.kind)}
+      {@const list = group.kind === 'input' ? store.devices.inputs : store.devices.outputs}
+      {#if !(web && group.kind === 'output' && list.length === 0)}
+        <div class="grupo">
+          <label for="dispositivo-{group.kind}">{group.label}</label>
+          <select
+            id="dispositivo-{group.kind}"
+            class="campo"
+            value={group.kind === 'input' ? store.selectedInput : store.selectedOutput}
+            disabled={list.length === 0}
+            onchange={(e) => store.selectDevice(group.kind, e.currentTarget.value)}
+          >
+            {#each list as device (device.id)}
+              <option value={device.id}>{device.name}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+    {/each}
+    {#if !web}
+      <div class="grupo">
+        <label for="volume-microfone">Volume do microfone: {store.micVolume}%</label>
+        <Slider id="volume-microfone" value={store.micVolume} oninput={(percent) => store.setMicVolume(percent)} />
+      </div>
+      <div class="grupo">
+        <label class="opcao" for="supressao-ruido">
+          <input
+            id="supressao-ruido"
+            type="checkbox"
+            checked={store.noiseSuppression}
+            onchange={(e) => store.setNoiseSuppression(e.currentTarget.checked)}
+          />
+          Supressão de ruído
+        </label>
+        <p class="dica">Tira teclado, ventilador e outros barulhos de fundo da sua voz.</p>
+      </div>
+      <div class="grupo">
+        <label for="sensibilidade-microfone">{rotuloSensibilidade}</label>
+        <MedidorMicrofone nivel={() => store.backend.getMicLevel()} {limiar} />
+        <Slider
+          id="sensibilidade-microfone"
+          value={store.micSensitivity}
+          min={0}
+          max={100}
+          step={5}
+          describedby="dica-sensibilidade"
+          oninput={(percent) => store.setMicSensitivity(percent)}
+        />
+        <p class="dica" id="dica-sensibilidade">
+          Quanto mais baixo, mais ruído de fundo é cortado. Fale e ajuste até a marca ficar logo abaixo do nível da sua voz.
+        </p>
+      </div>
     {/if}
-  {/each}
-  {#if !web}
-  <div class="grupo">
-    <label for="volume-microfone">Volume do microfone: {store.micVolume}%</label>
-    <Slider id="volume-microfone" value={store.micVolume} oninput={(percent) => store.setMicVolume(percent)} />
   </div>
-  <div class="grupo">
-    <label class="opcao" for="supressao-ruido">
-      <input
-        id="supressao-ruido"
-        type="checkbox"
-        checked={store.noiseSuppression}
-        onchange={(e) => store.setNoiseSuppression(e.currentTarget.checked)}
-      />
-      Supressão de ruído
-    </label>
-    <p class="dica">Tira teclado, ventilador e outros barulhos de fundo da sua voz.</p>
-  </div>
-  <div class="grupo">
-    <label for="sensibilidade-microfone">{rotuloSensibilidade}</label>
-    <MedidorMicrofone nivel={() => store.backend.getMicLevel()} {limiar} />
-    <Slider
-      id="sensibilidade-microfone"
-      value={store.micSensitivity}
-      min={0}
-      max={100}
-      step={5}
-      describedby="dica-sensibilidade"
-      oninput={(percent) => store.setMicSensitivity(percent)}
-    />
-    <p class="dica" id="dica-sensibilidade">
-      Quanto mais baixo, mais ruído de fundo é cortado. Fale e ajuste até a marca ficar logo abaixo do nível da sua voz.
-    </p>
-  </div>
-  {/if}
+</section>
+
+<section class="secao-configuracoes" aria-label="Sobre e atualizações">
+  <h3>Sobre e atualizações</h3>
   <div class="grupo">
     <span class="rotulo">Versão {versao}</span>
     {#if !web}
@@ -112,7 +119,7 @@
       </div>
     {/if}
   </div>
-</div>
+</section>
 <div class="acoes">
   <button type="button" class="botao botao-primario" onclick={onDone}>Pronto</button>
 </div>
@@ -160,6 +167,5 @@
   .acoes {
     display: flex;
     justify-content: flex-end;
-    margin-top: 1.5rem;
   }
 </style>

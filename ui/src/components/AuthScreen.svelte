@@ -29,7 +29,7 @@
 
   type Modo = 'login' | 'register';
 
-  let { auth, saindo = false }: { auth: AuthStore; saindo?: boolean } = $props();
+  let { auth }: { auth: AuthStore } = $props();
 
   let modo = $state<Modo>('login');
   let username = $state('');
@@ -103,7 +103,7 @@
   }
 </script>
 
-<main class="entrada" class:saindo use:arrastavel>
+<main class="entrada" use:arrastavel>
   <div class="fosco" aria-hidden="true"></div>
 
   <button type="button" class="embaralhar" aria-label="Trocar fundo" title="Trocar fundo" onclick={() => fundo.embaralhar()}>
@@ -286,11 +286,6 @@
     position: absolute;
     inset: 0;
     backdrop-filter: blur(1.5px);
-    transition: opacity 380ms ease;
-  }
-
-  .saindo .fosco {
-    opacity: 0;
   }
 
   .card {
@@ -303,14 +298,6 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    transition:
-      opacity 300ms ease,
-      transform 380ms var(--ease-saida);
-  }
-
-  .saindo .card {
-    opacity: 0;
-    transform: scale(1.06);
   }
 
   .titulo {
@@ -433,19 +420,11 @@
     background: rgb(8 8 10 / 0.55);
     color: var(--color-giz);
     font-size: 15px;
-    outline: none;
-    transition:
-      border-color 300ms,
-      box-shadow 300ms;
+    transition: border-color 300ms;
   }
 
   .campo-entrada::placeholder {
     color: #85858d;
-  }
-
-  .campo-entrada:focus-visible {
-    border-color: var(--color-valvula);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-valvula) 25%, transparent);
   }
 
   .campo-entrada[aria-invalid='true'] {

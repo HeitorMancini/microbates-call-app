@@ -6,7 +6,12 @@
   import PerfilEditar from './PerfilEditar.svelte';
 
   let { auth, onconfiguracoes = () => {} }: { auth: AuthStore; onconfiguracoes?: () => void } = $props();
-  const usuario = $derived(auth.user);
+  let ultimoUsuario = $state<AuthStore['user']>(null);
+  const usuario = $derived(auth.user ?? ultimoUsuario);
+  $effect(() => {
+    // Mantém o perfil visível até a home desaparecer na saída da conta.
+    if (auth.user) ultimoUsuario = auth.user;
+  });
   let aberto = $state(false);
   let lapis: HTMLButtonElement | undefined = $state();
 
@@ -29,7 +34,7 @@
     <div class="identidade">
       <div class="avatar-perfil" data-testid="perfil-avatar">
         <Avatar {auth} userId={usuario.id} nome={usuario.username}
-          avatarKey={usuario.hasAvatar ? `eu-${auth.avatarVersion}` : null} tamanho={80} />
+          avatarKey={usuario.hasAvatar ? `eu-${auth.avatarVersion}` : null} />
       </div>
       <div class="dados">
         <div class="linha-nome">
@@ -61,8 +66,8 @@
 <style>
   .perfil { height: 100%; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 24px; }
   .identidade { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
-  .avatar-perfil { width: 80px; height: 80px; flex: none; }
-  .avatar-perfil :global(.avatar) { width: 100%; height: 100%; }
+  .avatar-perfil { width: 100%; aspect-ratio: 1; flex: none; }
+  .avatar-perfil :global(.avatar) { display: block; width: 100%; height: 100%; }
   .dados { width: 100%; min-width: 0; }
   .linha-nome { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; font-weight: 650; letter-spacing: -0.5px; }
@@ -76,7 +81,7 @@
   @container (max-width: 600px) {
     .perfil { flex-direction: row; align-items: center; gap: 8px; }
     .identidade { flex: 1; flex-direction: row; align-items: center; gap: 12px; }
-    .avatar-perfil { width: 48px; height: 48px; }
+    .avatar-perfil { width: 48px; }
     .nome { font-size: 19px; }
     .linha-nome { height: 32px; }
     .acoes { flex: none; margin: 0; }
