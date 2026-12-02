@@ -96,6 +96,23 @@ async fn main() {
         ),
     ));
 
+    let cleanup_pool = pool.clone();
+    let (cleanup_cancel, mut cleanup_cancelled) = tokio::sync::oneshot::channel::<()>();
+    let cleanup = tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(std::time::Duration::from_secs(10 * 60));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = &mut cleanup_cancelled => break,
+                _ = ticks.tick() => {
+                    if chat_store::email_verification::cleanup_expired(&cleanup_pool, time::OffsetDateTime::now_utc()).await.is_err() {
+                        tracing::warn!("email verification cleanup failed");
+                    }
+                }
+            }
+        }
+    });
+
     let state = AppState {
         pool,
         keyring,
@@ -108,7 +125,7 @@ async fn main() {
         presence,
     };
 
-    let shutdown = async {
+    let shutdown = async move {
         let ctrl_c = async {
             let _ = tokio::signal::ctrl_c().await;
         };
@@ -127,8 +144,12 @@ async fn main() {
             () = term => {},
         }
         tracing::info!("shutting down");
+        let _ = cleanup_cancel.send(());
     };
-    if let Err(e) = server::serve(listener, state, shutdown).await {
+    let result = server::serve(listener, state, shutdown).await;
+    cleanup.abort();
+    let _ = cleanup.await;
+    if let Err(e) = result {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }

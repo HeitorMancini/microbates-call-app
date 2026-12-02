@@ -20,6 +20,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chat_store::keyring::Keyring;
 use common::test_pool;
+use common::TestApp;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use server::presence::{LiveKitSource, PresenceCache};
@@ -197,7 +198,8 @@ async fn start_fake_livekit() -> (String, FakeLiveKit) {
     (format!("http://{addr}"), fake)
 }
 
-fn app(pool: PgPool, fake_url: &str) -> Router {
+fn app(pool: PgPool, fake_url: &str) -> TestApp {
+    let mailer = Arc::new(common::RecordingEmailSender::default());
     let config = test_config(fake_url);
     let presence = PresenceCache::new(Arc::new(LiveKitSource::new(
         config.livekit_api_url.clone(),
@@ -208,18 +210,21 @@ fn app(pool: PgPool, fake_url: &str) -> Router {
         pool,
         keyring: test_keyring(),
         verification_key: common::test_verification_key(),
-        email_sender: std::sync::Arc::new(common::RecordingEmailSender::default()),
+        email_sender: mailer.clone(),
         config,
         hub: Hub::default(),
         limiter: Limiter::new(),
         avatar_store: common::test_avatar_store(),
         presence,
     };
-    build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))))
+    (
+        build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0)))),
+        mailer,
+    )
 }
 
-async fn send(app: Router, req: Request<Body>) -> (StatusCode, Value) {
-    let res = app.oneshot(req).await.unwrap();
+async fn send(app: TestApp, req: Request<Body>) -> (StatusCode, Value) {
+    let res = app.0.oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -236,20 +241,15 @@ fn authed_get(uri: &str, token: &str) -> Request<Body> {
 }
 
 /// Registers a fresh account and returns `(access_token, user_id)`.
-async fn register(app: Router, username: &str) -> (String, Uuid) {
-    let body = json!({
-        "username": username,
-        "email": format!("{username}@example.com"),
-        "password": "hunter222",
-    });
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/auth/register")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let (status, resp) = send(app, req).await;
-    assert_eq!(status, StatusCode::OK, "register {username}: {resp}");
+async fn register(app: TestApp, username: &str) -> (String, Uuid) {
+    let resp = common::register_verified(
+        &app.0,
+        &app.1,
+        username,
+        &format!("{username}@example.com"),
+        "hunter222",
+    )
+    .await;
     let access_token = resp["accessToken"].as_str().unwrap().to_owned();
     let user_id = Uuid::parse_str(resp["user"]["id"].as_str().unwrap()).unwrap();
     (access_token, user_id)

@@ -57,12 +57,17 @@ fn test_config(ws_session_poll_secs: Option<&str>) -> Config {
 async fn spawn_server(
     pool: PgPool,
     ws_session_poll_secs: Option<&str>,
-) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+) -> (
+    SocketAddr,
+    tokio::task::JoinHandle<()>,
+    std::sync::Arc<common::RecordingEmailSender>,
+) {
+    let mailer = std::sync::Arc::new(common::RecordingEmailSender::default());
     let state = AppState {
         pool,
         keyring: test_keyring(),
         verification_key: common::test_verification_key(),
-        email_sender: std::sync::Arc::new(common::RecordingEmailSender::default()),
+        email_sender: mailer.clone(),
         config: test_config(ws_session_poll_secs),
         hub: Hub::default(),
         limiter: Limiter::new(),
@@ -76,25 +81,39 @@ async fn spawn_server(
     let handle = tokio::spawn(async move {
         let _ = server::serve(listener, state, std::future::pending()).await;
     });
-    (addr, handle)
+    (addr, handle, mailer)
 }
 
 /// Registers a fresh account against the real HTTP server and returns
 /// `(access_token, user_id, session_id)`. `session_id` is recovered by decoding the
 /// returned access token locally (the register response itself doesn't expose it).
-async fn register(client: &reqwest::Client, base: &str, username: &str) -> (String, Uuid, Uuid) {
+async fn register(
+    client: &reqwest::Client,
+    base: &str,
+    username: &str,
+    mailer: &common::RecordingEmailSender,
+) -> (String, Uuid, Uuid) {
     let resp = client
         .post(format!("{base}/auth/register"))
         .json(&json!({
             "username": username,
             "email": format!("{username}@example.com"),
             "password": "hunter222",
+            "verificationFlow":"email-code-v1",
         }))
         .send()
         .await
         .expect("register request should succeed");
+    assert_eq!(resp.status(), reqwest::StatusCode::ACCEPTED);
+    let challenge: Value = resp.json().await.expect("register response should be json");
+    let resp = client
+        .post(format!("{base}/auth/email-verification/verify"))
+        .json(&common::confirmation_body(mailer, &challenge))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::OK);
-    let body: Value = resp.json().await.expect("register response should be json");
+    let body: Value = resp.json().await.unwrap();
     let access_token = body["accessToken"].as_str().unwrap().to_owned();
     let user_id = Uuid::parse_str(body["user"]["id"].as_str().unwrap()).unwrap();
     let claims =
@@ -158,7 +177,7 @@ async fn ws_requires_valid_token() {
     let Some(pool) = test_pool().await else {
         return;
     };
-    let (addr, server_handle) = spawn_server(pool, None).await;
+    let (addr, server_handle, _mailer) = spawn_server(pool, None).await;
     let base = format!("http://{addr}");
 
     let err = tokio_tungstenite::connect_async(ws_url(&base, "not-a-real-token"))
@@ -183,12 +202,13 @@ async fn member_receives_message_event_from_rest_post() {
     let Some(pool) = test_pool().await else {
         return;
     };
-    let (addr, server_handle) = spawn_server(pool.clone(), None).await;
+    let (addr, server_handle, mailer) = spawn_server(pool.clone(), None).await;
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
 
-    let (owner_token, owner_id, _owner_session) = register(&client, &base, "ozzy").await;
-    let (member_token, member_id, _member_session) = register(&client, &base, "paula").await;
+    let (owner_token, owner_id, _owner_session) = register(&client, &base, "ozzy", &mailer).await;
+    let (member_token, member_id, _member_session) =
+        register(&client, &base, "paula", &mailer).await;
     let roda = create_roda(&pool, owner_id, "Turma").await;
     chat_store::repo::rodas::add_member(&pool, roda.id, member_id)
         .await
@@ -224,13 +244,13 @@ async fn no_events_for_other_rodas() {
     let Some(pool) = test_pool().await else {
         return;
     };
-    let (addr, server_handle) = spawn_server(pool.clone(), None).await;
+    let (addr, server_handle, mailer) = spawn_server(pool.clone(), None).await;
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
 
-    let (owner_token, owner_id, _owner_session) = register(&client, &base, "quinn").await;
+    let (owner_token, owner_id, _owner_session) = register(&client, &base, "quinn", &mailer).await;
     let (bystander_token, bystander_id, _bystander_session) =
-        register(&client, &base, "rosa").await;
+        register(&client, &base, "rosa", &mailer).await;
     let roda = create_roda(&pool, owner_id, "Turma").await;
     // The bystander is a member of their own, unrelated roda, not `roda`.
     create_roda(&pool, bystander_id, "Outra Turma").await;
@@ -266,12 +286,13 @@ async fn left_user_stops_receiving() {
     let Some(pool) = test_pool().await else {
         return;
     };
-    let (addr, server_handle) = spawn_server(pool.clone(), None).await;
+    let (addr, server_handle, mailer) = spawn_server(pool.clone(), None).await;
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
 
-    let (owner_token, owner_id, _owner_session) = register(&client, &base, "sven").await;
-    let (member_token, member_id, _member_session) = register(&client, &base, "tara").await;
+    let (owner_token, owner_id, _owner_session) = register(&client, &base, "sven", &mailer).await;
+    let (member_token, member_id, _member_session) =
+        register(&client, &base, "tara", &mailer).await;
     let roda = create_roda(&pool, owner_id, "Turma").await;
     chat_store::repo::rodas::add_member(&pool, roda.id, member_id)
         .await
@@ -319,12 +340,13 @@ async fn invitee_receives_invitation_event() {
     let Some(pool) = test_pool().await else {
         return;
     };
-    let (addr, server_handle) = spawn_server(pool.clone(), None).await;
+    let (addr, server_handle, mailer) = spawn_server(pool.clone(), None).await;
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
 
-    let (owner_token, owner_id, _owner_session) = register(&client, &base, "uli").await;
-    let (invitee_token, _invitee_id, _invitee_session) = register(&client, &base, "vera").await;
+    let (owner_token, owner_id, _owner_session) = register(&client, &base, "uli", &mailer).await;
+    let (invitee_token, _invitee_id, _invitee_session) =
+        register(&client, &base, "vera", &mailer).await;
     let roda = create_roda(&pool, owner_id, "Turma").await;
 
     let (mut ws, _) = tokio_tungstenite::connect_async(ws_url(&base, &invitee_token))
@@ -356,11 +378,11 @@ async fn ws_closes_4001_after_jwt_expiry() {
     let Some(pool) = test_pool().await else {
         return;
     };
-    let (addr, server_handle) = spawn_server(pool.clone(), None).await;
+    let (addr, server_handle, mailer) = spawn_server(pool.clone(), None).await;
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
 
-    let (_token, owner_id, session_id) = register(&client, &base, "will").await;
+    let (_token, owner_id, session_id) = register(&client, &base, "will", &mailer).await;
     let short_lived_token =
         server::jwt::issue_with_ttl(JWT_SECRET, owner_id, session_id, Duration::from_secs(1))
             .expect("issue_with_ttl should succeed");
@@ -388,11 +410,11 @@ async fn ws_closes_4002_after_logout() {
     let Some(pool) = test_pool().await else {
         return;
     };
-    let (addr, server_handle) = spawn_server(pool.clone(), Some("0.2")).await;
+    let (addr, server_handle, mailer) = spawn_server(pool.clone(), Some("0.2")).await;
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
 
-    let (token, _owner_id, _session_id) = register(&client, &base, "xena").await;
+    let (token, _owner_id, _session_id) = register(&client, &base, "xena", &mailer).await;
 
     let (mut ws, _) = tokio_tungstenite::connect_async(ws_url(&base, &token))
         .await

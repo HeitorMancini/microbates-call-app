@@ -20,9 +20,68 @@ fn test_keyring() -> Keyring {
 }
 
 async fn registered_user(pool: &sqlx::PgPool, keyring: &Keyring) -> chat_store::repo::users::User {
-    auth::register(pool, keyring, "frank", "frank@example.com", "goodpass1")
+    let user = auth::register(pool, keyring, "frank", "frank@example.com", "goodpass1")
         .await
-        .expect("register should succeed")
+        .expect("register should succeed");
+    sqlx::query("UPDATE users SET email_verified_at=now() WHERE id=$1")
+        .bind(user.id)
+        .execute(pool)
+        .await
+        .unwrap();
+    user
+}
+
+#[tokio::test]
+async fn unverified_account_cannot_create_session() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let ring = test_keyring();
+    let user = auth::register(&pool, &ring, "pending", "pending@example.com", "goodpass1")
+        .await
+        .unwrap();
+    assert!(matches!(
+        sessions::create_session(&pool, user.id, None, None).await,
+        Err(chat_store::repo::RepoError::Forbidden)
+    ));
+}
+
+#[tokio::test]
+async fn eligibility_changes_gate_existing_sessions_and_preserve_legacy_accounts() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let ring = test_keyring();
+    let user = registered_user(&pool, &ring).await;
+    let session = sessions::create_session(&pool, user.id, None, None)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE users SET email_verified_at=NULL,email_verification_required=true WHERE id=$1",
+    )
+    .bind(user.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(!sessions::session_is_active(&pool, session.session_id)
+        .await
+        .unwrap());
+    assert!(matches!(
+        sessions::rotate_session(&pool, session.session_id, &session.refresh_token).await,
+        Err(AuthError::Expired)
+    ));
+    sqlx::query("UPDATE users SET email_verification_required=false WHERE id=$1")
+        .bind(user.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(sessions::session_is_active(&pool, session.session_id)
+        .await
+        .unwrap());
+    let rotated = sessions::rotate_session(&pool, session.session_id, &session.refresh_token)
+        .await
+        .unwrap();
+    assert_ne!(rotated.refresh_token, session.refresh_token);
 }
 
 #[test]

@@ -17,6 +17,8 @@ pub enum Rule {
     LoginOrRegisterFailure,
     /// Any registration attempt (successful or not), capping signup volume per IP.
     RegisterAttempt,
+    EmailVerificationSend,
+    EmailVerificationAttempt,
     /// A username lookup (invite-by-username), capping enumeration of valid usernames.
     UsernameLookup,
     /// An avatar upload (`PUT /me/avatar`), keyed by the caller's user id rather than IP
@@ -33,6 +35,8 @@ impl Rule {
         match self {
             Rule::LoginOrRegisterFailure => 10,
             Rule::RegisterAttempt => 5,
+            Rule::EmailVerificationSend => 10,
+            Rule::EmailVerificationAttempt => 30,
             Rule::UsernameLookup => 30,
             Rule::AvatarUpload => 10,
             Rule::Presence => 60,
@@ -44,6 +48,8 @@ impl Rule {
         match self {
             Rule::LoginOrRegisterFailure => Duration::from_secs(15 * 60),
             Rule::RegisterAttempt => Duration::from_secs(60 * 60),
+            Rule::EmailVerificationSend => Duration::from_secs(60 * 60),
+            Rule::EmailVerificationAttempt => Duration::from_secs(60),
             Rule::UsernameLookup => Duration::from_secs(60),
             Rule::AvatarUpload => Duration::from_secs(60 * 60),
             Rule::Presence => Duration::from_secs(60),

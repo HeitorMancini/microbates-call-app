@@ -5,6 +5,7 @@ pub mod auth_routes;
 pub mod avatar;
 pub mod config;
 pub mod email;
+pub mod email_verification_routes;
 pub mod hub;
 pub mod jwt;
 pub mod limiter;
@@ -71,6 +72,7 @@ pub fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .merge(auth_routes::router())
+        .merge(email_verification_routes::router())
         .merge(token_route::router())
         .merge(roda_routes::router())
         .merge(message_routes::router())

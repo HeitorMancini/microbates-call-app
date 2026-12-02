@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Method, Request, StatusCode};
-use axum::Router;
 use base64::Engine;
 use chat_store::keyring::Keyring;
 use chat_store::repo::rodas;
 use common::test_pool;
+use common::TestApp;
 use http_body_util::BodyExt;
 use image::{ImageFormat, RgbImage};
 use serde_json::{json, Value};
@@ -51,27 +51,31 @@ fn fresh_avatar_dir() -> PathBuf {
     std::env::temp_dir().join(format!("profile-http-avatars-{}", Uuid::new_v4()))
 }
 
-fn app_with_avatar_dir(pool: PgPool, dir: PathBuf) -> Router {
+fn app_with_avatar_dir(pool: PgPool, dir: PathBuf) -> TestApp {
+    let mailer = std::sync::Arc::new(common::RecordingEmailSender::default());
     let state = AppState {
         pool,
         keyring: test_keyring(),
         verification_key: common::test_verification_key(),
-        email_sender: std::sync::Arc::new(common::RecordingEmailSender::default()),
+        email_sender: mailer.clone(),
         config: test_config(),
         hub: Hub::default(),
         limiter: Limiter::new(),
         avatar_store: server::avatar::AvatarStore::new(dir).expect("avatar dir should open"),
         presence: server::presence::PresenceCache::default(),
     };
-    build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))))
+    (
+        build_app(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0)))),
+        mailer,
+    )
 }
 
-fn app(pool: PgPool) -> Router {
+fn app(pool: PgPool) -> TestApp {
     app_with_avatar_dir(pool, fresh_avatar_dir())
 }
 
-async fn send(app: Router, req: Request<Body>) -> (StatusCode, Value) {
-    let res = app.oneshot(req).await.unwrap();
+async fn send(app: TestApp, req: Request<Body>) -> (StatusCode, Value) {
+    let res = app.0.oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -80,21 +84,15 @@ async fn send(app: Router, req: Request<Body>) -> (StatusCode, Value) {
 
 /// Like `send`, but keeps the raw response (status, headers, bytes) instead of parsing
 /// JSON, for the avatar-fetch endpoint.
-async fn send_raw(app: Router, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
-    let res = app.oneshot(req).await.unwrap();
+async fn send_raw(
+    app: TestApp,
+    req: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let res = app.0.oneshot(req).await.unwrap();
     let status = res.status();
     let headers = res.headers().clone();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     (status, headers, bytes.to_vec())
-}
-
-fn post(uri: &str, body: Value) -> Request<Body> {
-    Request::builder()
-        .method(Method::POST)
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap()
 }
 
 fn authed_json(method: Method, uri: &str, token: &str, body: Value) -> Request<Body> {
@@ -138,14 +136,15 @@ fn authed_put_bytes(uri: &str, token: &str, bytes: Vec<u8>) -> Request<Body> {
 }
 
 /// Registers a fresh account and returns `(access_token, user_id)`.
-async fn register(app: Router, username: &str) -> (String, Uuid) {
-    let body = json!({
-        "username": username,
-        "email": format!("{username}@example.com"),
-        "password": "hunter222",
-    });
-    let (status, resp) = send(app, post("/auth/register", body)).await;
-    assert_eq!(status, StatusCode::OK, "register {username}: {resp}");
+async fn register(app: TestApp, username: &str) -> (String, Uuid) {
+    let resp = common::register_verified(
+        &app.0,
+        &app.1,
+        username,
+        &format!("{username}@example.com"),
+        "hunter222",
+    )
+    .await;
     let access_token = resp["accessToken"].as_str().unwrap().to_owned();
     let user_id = Uuid::parse_str(resp["user"]["id"].as_str().unwrap()).unwrap();
     (access_token, user_id)
