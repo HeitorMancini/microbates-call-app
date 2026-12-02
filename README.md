@@ -7,7 +7,8 @@ Ubuntu** (Docker Compose), exposto em `https://live.microbates.com:8443`.
 
 ## Visão geral
 
-- Criar uma conta e entrar; criar uma **roda** (começa com um chat de texto e uma
+- Criar uma conta, confirmar o código de seis dígitos recebido por e-mail e entrar;
+  criar uma **roda** (começa com um chat de texto e uma
   chamada de voz "Geral") ou entrar numa roda existente por convite (nome de usuário ou link).
 - Uma roda pode ter várias chamadas de voz (independentes do chat de texto); a home mostra
   um card por roda, com **espiar** (ver quem está em cada chamada sem entrar) e **chat**
@@ -88,6 +89,11 @@ $env:JWT_SECRET = "dev-jwt-secret-com-pelo-menos-32-bytes"
 # `openssl rand -hex 32` e NUNCA reuse estes em produção — veja crates/chat-store/README.md
 $env:APP_HMAC_KEY = "7c784e0d5425e73cf4469d373f0e956b62244bf0027bb00a3adf2b2f92289a96"
 $env:APP_DATA_KEY_V1 = "8bbf1730235ff25aacd6ae7a27f36512125b3634b8974730db18c879b15a65bb"
+# Antes do cargo run: carregue APP_EMAIL_VERIFICATION_KEY (32 bytes independentes),
+# RESEND_API_KEY e RESEND_FROM do seu armazenamento protegido. Não cole segredos
+# no repositório, logs ou histórico de terminal. O server real não inicia sem as
+# chaves obrigatórias; chamadas de cadastro enviam e-mail real pelo Resend.
+# Para testar apenas a interface, use ?mock=1 (instruções abaixo), sem mailer.
 cargo run -p server   # http://127.0.0.1:7890
 ```
 
@@ -151,7 +157,8 @@ O service worker se atualiza sozinho (sem OTA).
 1. Instale o μChat pelo instalador da [última release](https://github.com/HeitorMancini/microbates-call-app/releases)
    (reinstalar uma versão nova atualiza a existente; quem tinha o antigo "Sheeshcord" pode
    desinstalá-lo depois).
-2. Crie uma conta (usuário/e-mail/senha) ou entre com uma existente. O servidor
+2. Crie uma conta (usuário/e-mail/senha), confirme o código do e-mail no popup e
+   clique em OK, ou entre com uma conta existente. O servidor
    (`wss://live.microbates.com:8443`) é fixo. Crie uma roda ou entre numa pelo link/código
    de convite ou aceitando um convite por nome de usuário; dentro de uma roda, troque entre
    as chamadas de voz pelo seletor no topo.
@@ -176,6 +183,11 @@ O teste de carga simula 7 participantes (1 tela sintética 1080p30 + 6 espectado
 mede bitrate, FPS, perda, jitter e tempo de conexão, e falha (código ≠ 0) se algum
 limite configurado não for atingido. Perda/latência podem ser simuladas com
 `clumsy` (Windows) ou `tc netem` (Linux) via `--impair-cmd/--restore-cmd`.
+
+No `?mock=1`, o primeiro código é `000123`, o próximo após reenvio é `000124`.
+Isso é exclusivo do fake: testes de backend usam recorder/stub local, não uma caixa
+de entrada real. Cadastro real exige configuração protegida e aceitação de
+entregabilidade conforme o [runbook de verificação](deploy/README.md#verificacao-obrigatoria-de-email).
 
 ### CI (GitHub Actions, `windows-latest`)
 

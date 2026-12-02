@@ -3,12 +3,16 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
-async function expectNoA11yViolations(page: Page) {
+async function settleFiniteAnimations(page: Page) {
   await page.evaluate(async () => {
     await Promise.all(document.getAnimations()
       .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
       .map((animation) => animation.finished.catch(() => {})));
   });
+}
+
+async function expectNoA11yViolations(page: Page) {
+  await settleFiniteAnimations(page);
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
 }
@@ -223,6 +227,7 @@ test('assinatura: segue a moldura compacta sem cobrir controles', async ({ page 
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
   const conferir = async (moldura: string) => {
+    await settleFiniteAnimations(page);
     const medidas = await page.locator(moldura).evaluate((frame) => {
       const r = frame.getBoundingClientRect();
       const credito = frame.querySelector('.credito-microbates')!.getBoundingClientRect();

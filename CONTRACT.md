@@ -8,16 +8,28 @@ presença — não existe mais um servidor de senha única por sala.
 
 ## Servidor de contas (HTTP, Axum; escuta em `127.0.0.1:7890` por padrão, atrás do Caddy; ver `Config`)
 
-Toda resposta de erro é `{"error": string}`. Rotas autenticadas (todas exceto
-`/auth/register`, `/auth/login`, `/auth/refresh`) exigem
+Respostas de erro contêm `{"error": string}`; a verificação acrescenta `code` e,
+quando indicado abaixo, metadados seguros. Rotas autenticadas (exceto `/health`,
+`/auth/register`, `/auth/email-verification/resend`, `/auth/email-verification/verify`,
+`/auth/login`, `/auth/refresh`) exigem
 `Authorization: Bearer <access_token>`; um token ausente/inválido/expirado ou sessão
 revogada responde `401 {"error":"não autorizado"}` (exceção: `/token`, ver abaixo).
 `GET /invites/{code}` também exige um token válido, mas de **qualquer** usuário
 autenticado (não precisa já ser membro da roda) — é só a prévia antes de entrar.
 
 ### `/auth/*`, `/me` — contas e sessão
-- `POST /auth/register` body `{username, email, password}` -> `201 {accessToken,
-  refreshToken, user:{id, username, displayName}}`.
+- `POST /auth/register` body `{username, email, password, verificationFlow:"email-code-v1"}`
+  -> `202 Challenge` (abaixo); **não cria usuário, perfil ou sessão**, não emite tokens
+  de sessão e não reserva username. Sem o fluxo exato: `400 client_upgrade_required`,
+  sem pendência nem envio.
+- `POST /auth/email-verification/resend` body
+  `{verificationId, verificationToken, generation}` -> `202 Challenge`, sem repetir
+  `verificationToken`; gira geração/código antes do envio e invalida o anterior.
+- `POST /auth/email-verification/verify` mesmo body mais `code` (string de seis dígitos
+  ASCII, preserva zeros) -> `200 {accessToken, refreshToken,
+  user:{id, username, displayName}}`. Promoção atômica cria usuário, perfil e **uma**
+  sessão; a resposta usa essa sessão. Cliente valida `/me` antes de persistir tokens
+  ou abrir home/WebSocket/LiveKit.
 - `POST /auth/login` body `{email, password}` -> `200 {accessToken, refreshToken,
   user}`; `401 {"error":"credenciais inválidas"}` (não distingue e-mail
   desconhecido de senha errada).
@@ -32,6 +44,34 @@ autenticado (não precisa já ser membro da roda) — é só a prévia antes de 
   `413` arquivo muito grande, `415` tipo não suportado, `400` imagem inválida/corrompida.
 - `DELETE /me/avatar` -> `200` mesmo shape de `GET /me`.
 - `GET /users/{id}/avatar` -> bytes da imagem ou `404`.
+
+`Challenge = {status:"verification_required", verificationId, verificationToken?,
+generation, codeLength:6, expiresAt, resendAvailableAt, delivery:"sent"|"failed"|"unknown"}`.
+Datas são RFC3339/UTC. O token aleatório só vem no cadastro inicial; cliente o mantém
+apenas em memória. `sent` significa aceitação pelo provedor, não entrega à caixa.
+Falha/timeout de envio não desfazem a pendência nem repõem limites.
+
+Código válido por 10 minutos, reenvio após 60 segundos, cinco erros acumulados por
+pendência (reenvio não zera tentativas), pendência de até 24 horas. Orçamento de
+cinco envios/e-mail/hora persistido no Postgres entre IDs/processos/IPs; também
+10 envios/IP/hora, cinco inícios de cadastro/IP/hora e 30 verificações/IP/minuto
+(limites IP em memória por processo). As três rotas públicas têm corpo máximo 16 KiB
+(`413`); não usam Bearer, refresh ou retry automático.
+
+Erros tipados: `400 verification_invalid`/`registration_invalid`;
+`409 verification_superseded` (só com prova de token válida, traz `challenge` atual,
+sem token, `delivery:"unknown"`), `verification_consumed`, `email_in_use` ou
+`username_in_use`; `410 verification_expired` (pode reenviar), `registration_expired`
+ou `verification_locked` (reiniciar cadastro); `429 verification_rate_limited`
+com `retryAfterSeconds` e header `Retry-After`. Falhas internas: `500 internal_error`.
+JSON malformado recebe mensagem fixa, sem ecoar corpo/token/código.
+
+Sucesso perdido após confirmar não reedita sessão: `verification_consumed` pede
+login normal. Fechar/reiniciar o app descarta a prova em memória. Contas antigas
+mantêm `email_verification_required=false`, inclusive `email_verified_at=NULL`:
+continuam entrando sem campanha retroativa. Contas novas requerem confirmação;
+login, refresh, sessões ativas, rotas protegidas, `/ws` e `/token` recusam contas
+obrigadas mas não verificadas, inativas ou excluídas.
 
 ### `/rodas*`, `/calls/{id}`, `/invites*`, `/invitations*` — rodas, chamadas e convites
 `RodaDto = {id, name, ownerId, channelId, memberCount, role, calls: CallDto[], unread}`;
