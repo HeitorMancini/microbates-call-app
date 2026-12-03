@@ -6,10 +6,11 @@
   import Icon from './Icon.svelte';
   import ShareSettings from './ShareSettings.svelte';
 
-  let { store, acoes, chamada, janela, chatAberto = false }: {
-    store: RoomStore; acoes?: Snippet; chamada?: Snippet; janela?: Snippet; chatAberto?: boolean;
+  let { store, acoes, chamada, chatAberto = false }: {
+    store: RoomStore; acoes?: Snippet; chamada?: Snippet; chatAberto?: boolean;
   } = $props();
 
+  const margemInicial = 12;
   let shareOpen = $state(false);
   let area = $state<HTMLDivElement>();
   let card = $state<HTMLDivElement>();
@@ -26,7 +27,9 @@
       area.parentElement?.querySelectorAll('[data-obstaculo-controles]') ?? [],
       (el) => el.getBoundingClientRect(),
     ).filter((r) => r.width > 0 && r.height > 0);
-    posicao = posicionarCard(alvo ?? { x: 12, y: 12 }, limites, caixa, obstaculos);
+    posicao = posicionarCard(alvo ?? {
+      x: margemInicial, y: limites.height - caixa.height - margemInicial,
+    }, limites, caixa, obstaculos);
   }
 
   $effect(() => {
@@ -94,7 +97,9 @@
 
 <div class="area-controles" bind:this={area}>
   <div class="console" class:arrastando={!!arrasto} role="group" aria-label="Controles da chamada" bind:this={card}
-    style:left={posicao ? `${posicao.x}px` : undefined} style:top={posicao ? `${posicao.y}px` : undefined}>
+    style:left={posicao ? `${posicao.x}px` : `${margemInicial}px`}
+    style:top={posicao ? `${posicao.y}px` : undefined}
+    style:bottom={posicao ? undefined : `${margemInicial}px`}>
     <button type="button" class="alca" aria-label="Mover controles da chamada"
       title="Arraste ou use as setas para mover. Home restaura a posição."
       onpointerdown={comecar} onpointermove={arrastar} onpointerup={soltar}
@@ -110,33 +115,39 @@
     {/if}
     <div class="miolo">
       <div class="audio" role="group" aria-label="Áudio">
-        <button type="button" class="controle" class:cortado={store.muted} aria-pressed={store.muted}
+        <button type="button" class="controle dispositivo" class:cortado={store.muted} aria-pressed={store.muted}
           aria-keyshortcuts="Control+Shift+M" aria-label="Mudo" title="Mudo (Ctrl+Shift+M)"
           onclick={() => store.toggleMute()}>
-          <Icon name={store.muted ? 'mic-off' : 'mic'} size={25} />
+          <Icon name={store.muted ? 'mic-off' : 'mic'} size={22} />
         </button>
-        <button type="button" class="controle" class:cortado={store.deafened} aria-pressed={store.deafened}
+        <button type="button" class="controle dispositivo" class:cortado={store.deafened} aria-pressed={store.deafened}
           aria-keyshortcuts="Control+Shift+D" aria-label="Ensurdecer" title="Ensurdecer (Ctrl+Shift+D)"
           onclick={() => store.toggleDeafen()}>
-          <Icon name={store.deafened ? 'headphones-off' : 'headphones'} size={25} />
+          <Icon name={store.deafened ? 'headphones-off' : 'headphones'} size={22} />
         </button>
       </div>
-      <div class="principais">
-        {@render janela?.()}
-        {#if store.backend.kind !== 'web' && store.sharing}
-          <button type="button" class="controle compartilhar ativo" aria-label="Parar de compartilhar"
-            title="Parar de compartilhar" onclick={() => store.stopShare()}>
-            <Icon name="screen-off" size={22} />
-            <span>Parar</span>
-          </button>
-        {:else if store.backend.kind !== 'web'}
-          <button type="button" class="controle compartilhar" aria-haspopup="dialog" aria-label="Compartilhar tela"
-            title="Compartilhar tela" onclick={() => (shareOpen = true)}>
-            <Icon name="screen" size={22} />
-            <span>Compartilhar</span>
-          </button>
-        {/if}
-      </div>
+      {#if store.backend.camera}
+        <button type="button" class="controle dispositivo" class:ativo={store.cameraActive}
+          aria-label="Câmera" aria-pressed={store.cameraActive} aria-busy={store.cameraBusy}
+          title={store.cameraActive ? 'Desligar câmera' : 'Ligar câmera'}
+          disabled={store.cameraBusy || store.busy || store.status !== 'connected' || store.trocando || !store.call}
+          onclick={() => { if (store.call) void store.toggleCamera(store.call.id); }}>
+          <Icon name={store.cameraActive ? 'camera' : 'camera-off'} size={22} />
+        </button>
+      {/if}
+      {#if store.backend.kind !== 'web' && store.sharing}
+        <button type="button" class="controle compartilhar ativo" aria-label="Parar de compartilhar"
+          title="Parar de compartilhar" onclick={() => store.stopShare()}>
+          <Icon name="screen-off" size={22} />
+          <span>Parar</span>
+        </button>
+      {:else if store.backend.kind !== 'web'}
+        <button type="button" class="controle compartilhar" aria-haspopup="dialog" aria-label="Compartilhar tela"
+          title="Compartilhar tela" onclick={() => (shareOpen = true)}>
+          <Icon name="screen" size={22} />
+          <span>Compartilhar tela</span>
+        </button>
+      {/if}
     </div>
     {#if acoes}
       <div class="base">{@render acoes()}</div>
@@ -153,8 +164,6 @@
 
   .console {
     position: absolute;
-    left: 12px;
-    top: 12px;
     display: grid;
     gap: 0;
     width: 324px;
@@ -175,10 +184,8 @@
     gap: 8px;
   }
   .cabecalho { padding-bottom: 5px; border-bottom: 1px solid var(--color-trilho); }
-  .miolo, .audio, .principais { display: flex; align-items: center; gap: 4px; }
+  .miolo, .audio { display: flex; align-items: center; gap: 4px; }
   .miolo { padding: 6px 0 8px; }
-  .audio { flex: 1; }
-  .principais { flex: 1.8; }
   .base { border-top: 1px solid var(--color-trilho); padding-top: 3px; }
 
   .controle, .alca, .console :global(.controle-call) {
@@ -217,11 +224,11 @@
   .alca { width: 58px; min-height: 19px; justify-self: center; cursor: grab; touch-action: none; }
   .alca svg { transform: rotate(90deg); }
   .arrastando .alca { cursor: grabbing; }
-  .audio .controle, .principais :global(.controle-call) { flex: 1 0 34px; min-height: 42px; padding: 0; }
+  .dispositivo { flex: none; width: 42px; height: 42px; padding: 0; }
   .compartilhar {
-    flex: 2 0 auto;
+    flex: 1;
     min-height: 42px;
-    padding-inline: 11px;
+    padding-inline: 6px;
     border: 1px solid var(--color-trilho);
     border-radius: 999px;
     background: var(--color-casco);

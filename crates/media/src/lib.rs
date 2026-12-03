@@ -9,6 +9,8 @@
 //! All of them exchange raw media through a shared [`MediaHub`].
 
 mod audio;
+#[cfg(windows)]
+mod camera;
 mod denoise;
 #[cfg(feature = "fake")]
 mod fake;

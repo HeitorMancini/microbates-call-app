@@ -5,6 +5,7 @@ import type {
   Backend,
   Call,
   ConnectionStatus,
+  Device,
   DeviceKind,
   Participant,
   Roda,
@@ -16,6 +17,7 @@ import type {
 import { DEFAULT_SERVER_URL } from './types';
 
 const AUDIO_KEY = 'sheeshcord:audio';
+const CAMERA_KEY = 'sheeshcord:camera';
 /** Intervalo (ms) para conferir o access token durante a call; menor que a folga de renovação. */
 const TOKEN_SYNC_MS = 30_000;
 
@@ -23,6 +25,14 @@ interface SavedAudio {
   noiseSuppression?: boolean;
   micSensitivity?: number;
   micVolume?: number;
+}
+
+function savedCamera(): string {
+  try {
+    return localStorage.getItem(CAMERA_KEY) ?? '';
+  } catch {
+    return '';
+  }
 }
 
 /** Ajustes de áudio salvos; qualquer campo ausente ou inválido é ignorado. */
@@ -66,6 +76,12 @@ export class RoomStore {
   volumes = $state<Record<string, number>>({});
   screenSources = $state<ScreenSource[]>([]);
   sharePreset = $state<ScreenPreset>('1080p30');
+  cameraActive = $state(false);
+  cameraBusy = $state(false);
+  cameras = $state<Device[]>([]);
+  selectedCamera = $state(savedCamera());
+  cameraListError = $state<string | null>(null);
+  cameraListBusy = $state(false);
   /** Mensagem curta para a região `aria-live`. */
   announcement = $state('');
   busy = $state(false);
@@ -88,6 +104,8 @@ export class RoomStore {
   #ready: Promise<void> | null = null;
   #tokenTimer: ReturnType<typeof setInterval> | null = null;
   #lastSentToken: string | null = null;
+  #cameraGeneration = 0;
+  #leaving = false;
   /** Provedor do access token da conta logada (`AuthStore.accessToken`), injetado para
    * manter este store testável sem depender de `AuthStore`. */
   #getAccessToken: () => Promise<string>;
@@ -110,8 +128,14 @@ export class RoomStore {
             this.#startTokenSync();
             this.announce(was === 'reconnecting' ? 'Conexão restabelecida.' : `Você entrou na sala ${this.roomName}.`);
           }
-          if (s.status === 'reconnecting') this.announce('Conexão instável, reconectando…');
-          if (s.status === 'disconnected' || s.status === 'error') this.#stopTokenSync();
+          if (s.status === 'reconnecting') {
+            this.#resetCamera();
+            this.announce('Conexão instável, reconectando…');
+          }
+          if (s.status === 'disconnected' || s.status === 'error') {
+            this.#stopTokenSync();
+            this.#resetCamera();
+          }
           if (s.status === 'disconnected') {
             this.deafened = false;
             this.participants = [];
@@ -123,6 +147,11 @@ export class RoomStore {
         this.backend.onUpdateState((s) => {
           this.update = s;
         }),
+        this.backend.camera?.onError((error) => {
+          this.#resetCamera();
+          this.error = error;
+          this.announce(error);
+        }) ?? Promise.resolve(() => {}),
       ]);
       this.update = await this.backend.getUpdateState().catch(() => this.update);
       await this.#applySavedAudio();
@@ -132,6 +161,7 @@ export class RoomStore {
 
   stop() {
     this.#stopTokenSync();
+    this.#resetCamera();
     this.#unlisten.forEach((u) => u());
     this.#unlisten = [];
     this.#ready = null;
@@ -203,7 +233,10 @@ export class RoomStore {
   }
 
   async leave() {
+    this.#leaving = true;
+    this.#resetCamera();
     await this.#run(() => this.backend.leaveRoom());
+    this.#leaving = false;
     this.deafened = false;
     this.falhaTroca = false;
     this.roda = null;
@@ -221,6 +254,7 @@ export class RoomStore {
     const estavaEnsurdecido = this.deafened;
     const estavaCompartilhando = this.sharing;
     this.trocando = true;
+    this.#resetCamera();
     try {
       if (!(await this.#run(() => this.backend.leaveRoom()))) {
         this.falhaTroca = true;
@@ -364,6 +398,60 @@ export class RoomStore {
 
   async stopShare() {
     if (await this.#run(() => this.backend.stopScreenShare())) this.announce('Compartilhamento encerrado.');
+  }
+
+  async loadCameras() {
+    const camera = this.backend.camera;
+    if (!camera || this.cameraListBusy) return;
+    this.cameraListBusy = true;
+    this.cameraListError = null;
+    try {
+      this.cameras = await camera.list();
+    } catch (error) {
+      this.cameraListError = errorMessage(error);
+    } finally {
+      this.cameraListBusy = false;
+    }
+  }
+
+  selectCamera(id: string) {
+    if (id && !this.cameras.some((device) => device.id === id)) return;
+    this.selectedCamera = id;
+    try {
+      if (id) localStorage.setItem(CAMERA_KEY, id);
+      else localStorage.removeItem(CAMERA_KEY);
+    } catch {
+      // Sem armazenamento, mantém a escolha para a sessão atual.
+    }
+  }
+
+  async toggleCamera(callId: string) {
+    const camera = this.backend.camera;
+    if (!camera || this.cameraBusy || this.busy || this.#leaving || this.trocando ||
+        this.call?.id !== callId || this.status !== 'connected') return;
+    const generation = ++this.#cameraGeneration;
+    const next = !this.cameraActive;
+    this.cameraBusy = true;
+    this.error = null;
+    try {
+      if (next) await camera.start(callId, this.selectedCamera || null);
+      else await camera.stop();
+      if (generation !== this.#cameraGeneration) return;
+      this.cameraActive = next;
+      this.announce(next ? 'Câmera ligada.' : 'Câmera desligada.');
+    } catch (error) {
+      if (generation !== this.#cameraGeneration) return;
+      this.error = errorMessage(error);
+      this.announce(this.error);
+    } finally {
+      if (generation === this.#cameraGeneration) this.cameraBusy = false;
+    }
+  }
+
+  #resetCamera() {
+    this.#cameraGeneration++;
+    this.cameraActive = false;
+    this.cameraBusy = false;
   }
 
   dismissError() {

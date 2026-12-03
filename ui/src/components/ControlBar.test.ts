@@ -24,8 +24,9 @@ const roda: Roda = {
 const call: Call = { id: 'call-1', rodaId: roda.id, name: 'resenha', position: 0 };
 roda.calls = [call];
 
-async function setup() {
-  const store = new RoomStore(createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false }), () => Promise.resolve('tok'));
+async function setup(camera?: RoomStore['backend']['camera']) {
+  const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+  const store = new RoomStore({ ...backend, camera }, () => Promise.resolve('tok'));
   await store.join(roda, call, 'ws://h');
   render(ControlBar, { store });
   return { store, user: userEvent.setup() };
@@ -64,4 +65,50 @@ describe('ControlBar', () => {
     expect(store.sharing).toBe(false);
   });
 
+  it('alterna a webcam nativa diretamente usando o dispositivo selecionado', async () => {
+    const start = vi.fn(async () => {});
+    const stop = vi.fn(async () => {});
+    const { store, user } = await setup({
+      start, stop,
+      list: async () => [{ id: 'usb', name: 'Webcam USB' }],
+      onError: async () => () => {},
+    });
+    try {
+      await store.loadCameras();
+      store.selectCamera('usb');
+      const camera = screen.getByRole('button', { name: 'Câmera' });
+      expect(start).not.toHaveBeenCalled();
+      await user.click(camera);
+      expect(start).toHaveBeenCalledWith(call.id, 'usb');
+      expect(camera).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('dialog', { name: 'Câmera' })).not.toBeInTheDocument();
+      await user.click(camera);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(camera).toHaveAttribute('aria-pressed', 'false');
+    } finally {
+      store.selectCamera('');
+      store.stop();
+    }
+  });
+
+  it('desmarca a câmera quando o Windows encerra a captura', async () => {
+    const subscribe = vi.fn(async (_listener: (error: string) => void) => () => {});
+    const { store, user } = await setup({
+      start: async () => {},
+      stop: async () => {},
+      list: async () => [],
+      onError: subscribe,
+    });
+    try {
+      const camera = screen.getByRole('button', { name: 'Câmera' });
+      await user.click(camera);
+      expect(camera).toHaveAttribute('aria-pressed', 'true');
+      const [listener] = subscribe.mock.calls[0];
+      listener('A webcam foi desconectada.');
+      await expect.poll(() => camera.getAttribute('aria-pressed')).toBe('false');
+      expect(store.error).toBe('A webcam foi desconectada.');
+    } finally {
+      store.stop();
+    }
+  });
 });

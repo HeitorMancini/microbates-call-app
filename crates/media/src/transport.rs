@@ -27,6 +27,8 @@ use sheeshcord_core::{
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
+#[cfg(windows)]
+use crate::camera::{self, Capture};
 use crate::hub::{screen_audio_key, MediaHub, ScreenOutput, SAMPLE_RATE};
 use crate::hwenc::{self, HwConfig, HwProbe, HwScreenEncoder};
 use crate::speech::SpeechDetector;
@@ -260,8 +262,17 @@ struct Active {
     room: Room,
     mic: LocalTrackPublication,
     screen: Option<ScreenTrack>,
+    #[cfg(windows)]
+    camera: Option<CameraTrack>,
     events: JoinHandle<()>,
     mic_pump: JoinHandle<()>,
+}
+
+#[cfg(windows)]
+struct CameraTrack {
+    track: LocalVideoTrack,
+    capture: Capture,
+    monitor: JoinHandle<()>,
 }
 
 impl Active {
@@ -303,6 +314,109 @@ impl LiveKitTransport {
 
     pub fn hub(&self) -> &MediaHub {
         &self.hub
+    }
+
+    #[cfg(windows)]
+    pub async fn list_cameras() -> Result<Vec<sheeshcord_core::Device>, String> {
+        camera::list().await
+    }
+
+    #[cfg(windows)]
+    pub async fn start_camera(
+        &self,
+        call_id: &str,
+        device: Option<String>,
+        on_failure: impl FnOnce(String) + Send + 'static,
+    ) -> Result<(), String> {
+        let mut guard = self.active.lock().await;
+        let active = guard.as_mut().ok_or("Você não está em nenhuma sala.")?;
+        if active.room.name() != format!("call-{call_id}") {
+            return Err("A chamada mudou antes de a câmera ligar.".into());
+        }
+        if active.camera.is_some() {
+            return Ok(());
+        }
+        let (capture, source, mut finished) = Capture::start(device).await?;
+        let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source));
+        let local = active.room.local_participant();
+        match local
+            .publish_track(
+                LocalTrack::Video(track.clone()),
+                TrackPublishOptions {
+                    source: TrackSource::Camera,
+                    video_encoding: Some(VideoEncoding {
+                        max_bitrate: 1_500_000,
+                        max_framerate: 30.0,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+        {
+            Ok(_) => {}
+            Err(error) => {
+                capture.stop().await;
+                return Err(format!("Não foi possível transmitir a webcam: {error}"));
+            }
+        }
+        if let Ok(result) = finished.try_recv() {
+            capture.stop().await;
+            track.mute();
+            let _ = local.unpublish_track(&track.sid()).await;
+            return Err(result
+                .err()
+                .unwrap_or_else(|| "A captura da webcam foi encerrada.".into()));
+        }
+
+        let holder = Arc::downgrade(&self.active);
+        let monitored = track.clone();
+        let monitor = tokio::spawn(async move {
+            let error = finished
+                .await
+                .ok()
+                .and_then(Result::err)
+                .unwrap_or_else(|| "A captura da webcam foi encerrada.".into());
+            let Some(holder) = holder.upgrade() else {
+                return;
+            };
+            let mut guard = holder.lock().await;
+            let Some(active) = guard.as_mut() else { return };
+            if active
+                .camera
+                .as_ref()
+                .is_some_and(|camera| camera.track.sid() == monitored.sid())
+            {
+                active.camera.take();
+                monitored.mute();
+                let _ = local.unpublish_track(&monitored.sid()).await;
+                on_failure(error);
+            }
+        });
+        active.camera = Some(CameraTrack {
+            track,
+            capture,
+            monitor,
+        });
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub async fn stop_camera(&self) -> Result<(), String> {
+        let mut guard = self.active.lock().await;
+        let Some(active) = guard.as_mut() else {
+            return Ok(());
+        };
+        if let Some(camera) = active.camera.take() {
+            camera.monitor.abort();
+            camera.track.mute();
+            camera.capture.stop().await;
+            // Stop the source even if signaling fails; no more webcam frames can be sent.
+            let local = active.room.local_participant();
+            if let Err(error) = local.unpublish_track(&camera.track.sid()).await {
+                tracing::warn!(%error, "could not unpublish camera after stopping capture");
+            }
+        }
+        Ok(())
     }
 
     /// The encoder of the currently published screen track, if any.
@@ -373,6 +487,11 @@ impl LiveKitTransport {
 
     async fn close(&self, active: Active) {
         active.abort_tasks();
+        #[cfg(windows)]
+        if let Some(camera) = active.camera {
+            camera.monitor.abort();
+            camera.capture.stop().await;
+        }
         self.hub.set_mic_sink(None);
         self.hub.set_screen_sink(None);
         self.hub.set_local_identity(None);
@@ -389,6 +508,10 @@ impl Drop for LiveKitTransport {
         if let Ok(mut guard) = self.active.try_lock() {
             if let Some(active) = guard.take() {
                 active.abort_tasks();
+                #[cfg(windows)]
+                if let Some(camera) = &active.camera {
+                    camera.monitor.abort();
+                }
             }
         }
     }
@@ -538,6 +661,8 @@ impl Transport for LiveKitTransport {
             room,
             mic,
             screen: None,
+            #[cfg(windows)]
+            camera: None,
             events,
             mic_pump,
         });
@@ -990,11 +1115,16 @@ async fn pump_events(
                             speaking,
                         ))
                     }
-                    RemoteTrack::Video(video) => readers.spawn(read_video(
-                        NativeVideoStream::new(video.rtc_track()),
-                        identity(&participant),
-                        hub.clone(),
-                    )),
+                    RemoteTrack::Video(video)
+                        if publication.source() == TrackSource::Screenshare =>
+                    {
+                        readers.spawn(read_video(
+                            NativeVideoStream::new(video.rtc_track()),
+                            identity(&participant),
+                            hub.clone(),
+                        ))
+                    }
+                    RemoteTrack::Video(_) => continue,
                 };
                 if let Some(old) = by_track.insert(sid, handle) {
                     old.abort();

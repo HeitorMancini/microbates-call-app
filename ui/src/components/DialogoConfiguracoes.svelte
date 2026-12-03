@@ -7,6 +7,7 @@
   import type { Roda } from '../lib/types';
   import Dialog from './Dialog.svelte';
   import DeviceSettings from './DeviceSettings.svelte';
+  import CameraSettings from './CameraSettings.svelte';
   import AparenciaConfiguracoes from './AparenciaConfiguracoes.svelte';
 
   let {
@@ -75,6 +76,7 @@
       </section>
     {/if}
     <AparenciaConfiguracoes {auth} {preferencias} />
+    {#if store.backend.camera}<CameraSettings {store} />{/if}
     <DeviceSettings {store} onDone={() => avulso ? onfechar?.() : (open = false)} />
   </div>
 {/snippet}

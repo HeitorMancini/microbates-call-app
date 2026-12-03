@@ -27,7 +27,7 @@ function campos<T extends object, K extends keyof T>(objeto: T, chaves: readonly
 
 function grupos(
   { auth, chat, rodas, store, preferencias = preferenciasInterface }: Sessao,
-  janela?: { integrar: () => void; configurar: () => void },
+  configurar?: () => void,
 ) {
   return {
     auth: {
@@ -68,7 +68,8 @@ function grupos(
       dados: () => campos(store, [
         'status', 'error', 'participants', 'deafened', 'roomName', 'roda', 'call',
         'devices', 'selectedInput', 'selectedOutput', 'micVolume', 'noiseSuppression', 'micSensitivity',
-        'volumes', 'sharePreset', 'announcement', 'trocando', 'falhaTroca', 'update',
+        'volumes', 'sharePreset', 'cameraActive', 'cameraBusy', 'cameras', 'selectedCamera',
+        'cameraListError', 'cameraListBusy', 'busy', 'announcement', 'trocando', 'falhaTroca', 'update',
       ]),
       comandos: {
         leave: store.leave.bind(store),
@@ -85,6 +86,9 @@ function grupos(
         loadScreenSources: store.loadScreenSources.bind(store),
         startShare: store.startShare.bind(store),
         stopShare: store.stopShare.bind(store),
+        loadCameras: store.loadCameras.bind(store),
+        selectCamera: store.selectCamera.bind(store),
+        toggleCamera: store.toggleCamera.bind(store),
         dismissError: store.dismissError.bind(store),
       },
     },
@@ -106,7 +110,7 @@ function grupos(
     janela: {
       alvo: {},
       dados: () => ({}),
-      comandos: { integrar: janela?.integrar, configurar: janela?.configurar },
+      comandos: { configurar },
     },
   };
 }
@@ -122,9 +126,9 @@ type Mensagem =
 const CANAL = 'microchat:janelas-auxiliares';
 const serializar = <T>(valor: T): T => JSON.parse(JSON.stringify(valor)) as T;
 
-export function servirJanelas(sessao: Sessao, janela: { integrar: () => void; configurar: () => void }) {
+export function servirJanelas(sessao: Sessao, configurar: () => void) {
   const canal = new BroadcastChannel(CANAL);
-  const lista = grupos(sessao, janela);
+  const lista = grupos(sessao, configurar);
   const entradas = Object.keys(lista) as Grupo[];
   const enviar = (msg: Mensagem) => canal.postMessage(msg);
   const parar = $effect.root(() => {
@@ -232,7 +236,6 @@ export function espelharSessao(sessao: Sessao) {
 
   return {
     inicio,
-    integrar: () => void executar('janela', 'integrar', []),
     configurar: () => void executar('janela', 'configurar', []),
   };
 }

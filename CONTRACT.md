@@ -165,6 +165,12 @@ escolhido pelo cliente); a identity é `<user_id>` para join normal ou
 só-assinatura da WebView — ver `is_viewer` em `crates/media`, que continua
 filtrando esses participantes da lista/roster).
 
+O desktop pede `viewer: true, camera: "watch"` para obter uma identidade auxiliar
+única por visualizador, somente de assinatura, usada para tela e webcam. Em
+servidores anteriores, o token `viewer~<user_id>` também serve para visualizar
+as duas faixas. `camera: "publish"` mantém compatibilidade com a captura antiga
+via WebView; a captura nativa usa a conexão normal do participante.
+
 ## Comandos Tauri (frontend -> Rust) — `invoke`
 - `join_room({ serverUrl: string, room: string, accessToken: string })` -> `void`.
   `room` é o UUID da chamada (`call.id`); `accessToken` é o access token da conta
@@ -172,6 +178,10 @@ filtrando esses participantes da lista/roster).
   `access_token` como `"<redacted>"`).
 - `update_access_token({ accessToken: string })` -> `void`: a UI reenvia o access token renovado (a cada 30 s confere/renova) enquanto há call; reconexões e `viewer_credentials` usam sempre o mais recente (o token da conta expira em 15 min). Sem call ativa, é ignorado.
 - `leave_room()` -> `void`
+- Webcam no Windows: `list_cameras()` -> `Device[]`, `start_camera({ callId, deviceId })`
+  e `stop_camera()` -> `void`. `deviceId: null` usa a primeira câmera enumerada
+  pelo Windows. Uma falha durante a captura emite `room://camera-error` (mensagem)
+  e encerra a faixa de câmera.
 - `set_muted({ muted: boolean })`, `set_deafened({ deafened: boolean })`
 - `list_audio_devices()` -> `{ inputs: Device[], outputs: Device[] }` (`Device = { id: string, name: string }`)
 - `select_audio_device({ kind: "input" | "output", id: string })`

@@ -2,10 +2,12 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { createMockBackend, type MockOptions } from './mock';
 import { createWebBackend } from './web';
+import { createDesktopVideo } from './video';
 import {
   EVENTS,
   type AudioDevices,
   type Backend,
+  type Device,
   type Participant,
   type RoomState,
   type ScreenSource,
@@ -20,6 +22,7 @@ export function createTauriBackend(): Backend {
     async (cb: (payload: T) => void) =>
       listen<T>(event, (e) => cb(e.payload));
 
+  const video = createDesktopVideo(() => invoke<ViewerCredentials>('viewer_credentials'));
   return {
     kind: 'tauri',
     joinRoom: ({ serverUrl, room, accessToken }) => invoke('join_room', { serverUrl, room, accessToken }),
@@ -45,10 +48,12 @@ export function createTauriBackend(): Backend {
     installUpdate: () => invoke('install_update'),
     checkForUpdate: () => invoke<boolean>('check_update_now'),
     getAppVersion: () => invoke<string>('app_version'),
-    openVideo: async () => {
-      const creds = await invoke<ViewerCredentials>('viewer_credentials');
-      const { connectVideoSession } = await import('./video');
-      return connectVideoSession(creds);
+    ...video,
+    camera: {
+      list: () => invoke<Device[]>('list_cameras'),
+      start: (callId, deviceId) => invoke('start_camera', { callId, deviceId }),
+      stop: () => invoke('stop_camera'),
+      onError: on<string>('room://camera-error'),
     },
   };
 }

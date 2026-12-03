@@ -6,6 +6,7 @@ import {
   type RemoteParticipant,
 } from 'livekit-client';
 import { tokenEndpoint } from './servidor';
+import { observeCameraTracks } from './camera';
 import type {
   AudioDevices,
   Backend,
@@ -185,6 +186,9 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
     installUpdate: async () => {},
     checkForUpdate: async () => false,
     getAppVersion: async () => __APP_VERSION__,
+    watchCameras(listener) {
+      return room ? observeCameraTracks(room, listener) : () => {};
+    },
     async openVideo(): Promise<VideoSession> {
       if (!room || room.state !== ConnectionState.Connected) throw new Error('Entre numa call primeiro.');
       const current = room;

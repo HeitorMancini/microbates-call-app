@@ -35,8 +35,7 @@
 
   /** Com uma call ativa, o usuário pode estar vendo a home (a call segue rodando). */
   let naHome = $state(false);
-  let destacada = $state(false);
-  const avulsa = $derived(nativa && (preferencias.modo === 'compacta' || destacada));
+  const avulsa = $derived(nativa && preferencias.modo === 'compacta');
   const mostrarCall = $derived(auth.status === 'signedIn' && store.presente && !naHome);
   let filaCall = Promise.resolve();
 
@@ -84,10 +83,7 @@
   }
 
   $effect(() => {
-    if (!store.presente) {
-      naHome = false;
-      destacada = false;
-    }
+    if (!store.presente) naHome = false;
   });
 
   function configurar() {
@@ -115,10 +111,7 @@
 
   $effect(() => {
     if (!nativa) return;
-    const parar = servirJanelas({ auth, chat, rodas, store, preferencias }, {
-      integrar: () => { destacada = false; naHome = false; },
-      configurar,
-    });
+    const parar = servirJanelas({ auth, chat, rodas, store, preferencias }, configurar);
     const inscricao = listen<string>('auxiliar-fechada', ({ payload }) => {
       if (payload === 'call') {
         chat.fecharChatDaJanela();
@@ -335,8 +328,7 @@
           >
             {#snippet callIntegrada()}
               <RoomScreen {store} {auth} {rodas} {chat} {preferencias} embutida
-                onrodas={() => (naHome = true)}
-                ondestaque={nativa ? () => (destacada = true) : undefined} />
+                onrodas={() => (naHome = true)} />
             {/snippet}
           </HomeScreen>
         </div>

@@ -2,6 +2,7 @@
   import { blobatar } from 'blobatar';
   import { Blobatar } from '@blobatar/svelte';
   import { onDestroy } from 'svelte';
+  import type { Track } from 'livekit-client';
   import { corDoBlob, destaqueDe, tom } from '../lib/cor';
   import type { Participant } from '../lib/types';
   import type { Brilho } from '../lib/brilho';
@@ -19,10 +20,12 @@
     oncontexto,
     auth,
     avatarKey,
+    camera,
   }: {
     /** Com `auth` e `avatarKey`, mostra a foto do membro no lugar do blob gerado. */
     auth?: AuthStore;
     avatarKey?: string | null;
+    camera?: Track;
     participant: Participant;
     pequeno: boolean;
     assistindo: boolean;
@@ -32,6 +35,15 @@
     /** Botão direito: abre o ajuste de volume desta pessoa (não vale para o usuário local). */
     oncontexto?: () => void;
   } = $props();
+
+  let cameraVideo = $state<HTMLVideoElement>();
+  $effect(() => {
+    const track = camera;
+    const video = cameraVideo;
+    if (!track || !video) return;
+    track.attach(video);
+    return () => { track.detach(video); };
+  });
 
   function abrirMenu(e: MouseEvent) {
     if (participant.isLocal || !oncontexto) return;
@@ -117,7 +129,10 @@
         style:--cor-contorno={destaque.cor}
         bind:this={hostBrilho}
       ></span>
-      {#if auth && avatarKey}
+      {#if camera}
+        <video class="camera" class:espelhada={participant.isLocal} bind:this={cameraVideo}
+          autoplay muted playsinline></video>
+      {:else if auth && avatarKey}
         <span class="foto">
           <Avatar {auth} userId={participant.id} nome={nomeBlob} {avatarKey} tamanho={pequeno ? 46 : 96} />
         </span>
@@ -188,6 +203,20 @@
     display: grid;
     place-items: center;
   }
+
+  .camera {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    border-radius: 22%;
+    object-fit: cover;
+    background: var(--color-breu);
+    pointer-events: none;
+  }
+
+  .camera.espelhada { transform: scaleX(-1); }
 
   :global(.imagem) {
     position: relative;

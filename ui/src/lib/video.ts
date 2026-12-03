@@ -7,6 +7,7 @@ import {
   type RemoteTrackPublication,
   type RemoteVideoTrack,
 } from 'livekit-client';
+import { observeCameraTracks, type CameraListener } from './camera';
 import type { VideoSession, VideoStats, VideoUpdate, ViewerCredentials } from './types';
 
 const STATS_INTERVAL_MS = 1000;
@@ -60,24 +61,87 @@ function screenPublication(p: RemoteParticipant | undefined): RemoteTrackPublica
  * `<video>`: a decodificação AV1/H.264/VP8 fica com a WebView (aceleração de hardware) e não há
  * conversão para imagem nem passagem de quadros pelo IPC do Tauri.
  */
-export async function connectVideoSession({ url, token }: ViewerCredentials): Promise<VideoSession> {
-  const room = new Room({ adaptiveStream: false, dynacast: false });
-  // Áudio fica com o cliente nativo; aqui só assinamos as telas.
-  await room.connect(url, token, { autoSubscribe: false });
+export function createDesktopVideo(credentials: () => Promise<ViewerCredentials>) {
+  interface Viewer {
+    room: Room;
+    ready: Promise<void>;
+    cameras: number;
+    screens: number;
+  }
+  let current: Viewer | undefined;
+  let closing: Promise<void> = Promise.resolve();
 
-  const subscribeScreens = (p: RemoteParticipant) => {
-    for (const pub of p.trackPublications.values()) {
-      if (pub.source === Track.Source.ScreenShare && !pub.isSubscribed) pub.setSubscribed(true);
+  function subscribe(viewer: Viewer, pub: RemoteTrackPublication) {
+    const wanted = pub.source === Track.Source.Camera ? viewer.cameras > 0
+      : pub.source === Track.Source.ScreenShare && viewer.screens > 0;
+    if (pub.isDesired !== wanted) pub.setSubscribed(wanted);
+  }
+
+  function refresh(viewer: Viewer) {
+    viewer.room.remoteParticipants.forEach((p) => p.trackPublications.forEach((pub) => subscribe(viewer, pub)));
+  }
+
+  function acquire(kind: 'cameras' | 'screens') {
+    if (!current) {
+      const room = new Room({ adaptiveStream: false });
+      const viewer: Viewer = {
+        room, cameras: 0, screens: 0,
+        ready: closing.then(async () => {
+          if (current !== viewer) return;
+          const { url, token } = await credentials();
+          if (current !== viewer) return;
+          await room.connect(url, token, { autoSubscribe: false });
+          if (current === viewer) refresh(viewer);
+        }),
+      };
+      room.on(RoomEvent.TrackPublished, (pub) => subscribe(viewer, pub));
+      room.on(RoomEvent.Reconnected, () => refresh(viewer));
+      current = viewer;
     }
-  };
-  room.remoteParticipants.forEach(subscribeScreens);
-  room.on(RoomEvent.ParticipantConnected, subscribeScreens);
-  room.on(RoomEvent.TrackPublished, (pub, p) => {
-    if (pub.source === Track.Source.ScreenShare) pub.setSubscribed(true);
-    void p;
-  });
+    const viewer = current;
+    viewer[kind]++;
+    refresh(viewer);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      viewer[kind]--;
+      if (viewer.cameras || viewer.screens) {
+        refresh(viewer);
+      } else if (current === viewer) {
+        current = undefined;
+        closing = viewer.room.disconnect().catch(() => {});
+      }
+    };
+    return { ...viewer, release };
+  }
 
-  return videoSessionFromRoom(room, true);
+  return {
+    async openVideo(): Promise<VideoSession> {
+      const { room, ready, release } = acquire('screens');
+      try {
+        await ready;
+        return { ...videoSessionFromRoom(room, false), close: release };
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
+    watchCameras(listener: CameraListener) {
+      const { room, ready, release } = acquire('cameras');
+      const unlisten = observeCameraTracks(room, listener);
+      let closed = false;
+      void ready.catch((error: unknown) => {
+        if (!closed) console.warn('Não foi possível receber as câmeras da sala:', error);
+        release();
+      });
+      return () => {
+        closed = true;
+        unlisten();
+        release();
+      };
+    },
+  };
 }
 
 /**

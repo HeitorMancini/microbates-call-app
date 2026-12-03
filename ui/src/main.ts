@@ -40,9 +40,9 @@ const tipo = isTauri() ? (await import('@tauri-apps/api/window')).getCurrentWind
 const sessao = { auth, rodas, store, chat };
 
 if (tipo === 'call' || tipo === 'configuracoes') {
-  const { inicio, integrar, configurar } = espelharSessao(sessao);
+  const { inicio, configurar } = espelharSessao(sessao);
   void inicio.then(() => mount(JanelaAuxiliar, {
-    target, props: { ...sessao, tipo, onintegrar: integrar, onconfiguracoes: configurar },
+    target, props: { ...sessao, tipo, onconfiguracoes: configurar },
   }));
 } else {
   mount(App, { target, props: { ...sessao, presence } });
