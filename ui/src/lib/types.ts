@@ -199,6 +199,7 @@ export const EVENTS = {
 
 export type UpdateState =
   | { status: 'idle' }
+  | { status: 'managedByStore' }
   | { status: 'downloading'; percent: number | null }
   | { status: 'ready'; version: string };
 

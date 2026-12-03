@@ -1,172 +1,175 @@
 # Política de Privacidade — μChat
 
-*English version below.*
+[Read in English](#privacy-policy--μchat)
 
-**Vigência:** 1 de dezembro de 2026
+**Última atualização:** 3 de dezembro de 2026
 
-O μChat é um aplicativo de contas, rodas (grupos), chamadas de voz, compartilhamento de
-tela e chat de texto para pequenos grupos. Esta política explica quais dados o app usa e
-o que acontece com eles.
+Esta política se aplica ao μChat no Windows e à versão web instalável em
+[chat.microbates.com](https://chat.microbates.com). O μChat oferece chat de texto e
+chamadas em grupos chamados **rodas**.
 
-## Dados que você informa
+## Conta, perfil e verificação de e-mail
 
-- **Conta:** nome de usuário, e-mail e senha, usados para criar a conta e fazer login.
-  O nome de usuário é o que outras pessoas usam para te convidar para uma roda.
-- **Perfil:** nome de exibição e, opcionalmente, uma foto de perfil e uma cor de destaque.
-- **Rodas:** o nome das rodas que você cria ou das quais participa, e as mensagens de
-  texto que você envia nelas.
+- Usamos seu **nome de usuário**, **e-mail** e **senha** para criar e proteger sua conta
+  e permitir o login. Outros usuários podem usar seu nome de usuário para convidar você
+  para uma roda. Seu e-mail não aparece para outros membros.
+- Seu perfil inclui um nome de exibição e, se você escolher, uma foto e uma cor de
+  destaque. Membros de rodas que você integra podem ver seu perfil nessas rodas.
+- Para criar uma conta nova, você precisa confirmar seu e-mail com um código de seis
+  dígitos válido por 10 minutos. O **Resend**, nosso provedor de e-mail transacional,
+  recebe seu endereço de e-mail e o conteúdo da mensagem com o código para entregá-la.
+  O μChat não envia sua senha nem suas mensagens de chat ao Resend para esse fim.
+  Cadastros pendentes expiram após 24 horas e são removidos por uma rotina periódica.
 
-## Como os dados são usados
+## Rodas, mensagens e chamadas
 
-Ao entrar, o app troca seu e-mail/senha (ou uma sessão salva) por uma credencial
-temporária (token de acesso, válido por 15 minutos, renovado automaticamente enquanto a
-sessão continuar válida) usada nas chamadas ao servidor.
+- O servidor guarda nomes de rodas e chamadas, vínculos de membros, convites e seus
+  estados, mensagens com autor e datas, e a posição de leitura de cada usuário para
+  calcular mensagens não lidas.
+- Membros de uma roda podem ver a lista de integrantes, o histórico de chat e quem
+  está em cada chamada da roda, mesmo sem entrar nela. Quem tem conta e um link ou
+  código de convite válido pode ver o nome da roda e o número de membros antes de entrar.
+- Quando você usa o microfone, liga a câmera ou compartilha uma tela, janela ou o áudio
+  associado, o servidor LiveKit operado pelo μChat transmite essa mídia em tempo real aos
+  outros participantes da chamada. Na versão web, você pode usar o microfone e assistir
+  às transmissões; ligar a câmera e iniciar compartilhamento de tela são recursos do
+  app para Windows. O μChat não grava as chamadas. Outros participantes podem fazer
+  cópias por conta própria, inclusive gravar a mídia ou copiar mensagens.
 
-Durante uma chamada de voz, o seu **áudio** e, quando você escolhe compartilhar, a sua
-**tela** são transmitidos em tempo real pelo servidor do μChat apenas para os outros
-participantes da mesma chamada. **Nada é gravado**: nem áudio, nem vídeo, nem tela.
+## Segurança, armazenamento e retenção
 
-O servidor guarda registros técnicos temporários, como endereço IP em tentativas de login
-malsucedidas e identificadores de sessão, usados somente para segurança (por exemplo,
-bloquear tentativas repetidas de adivinhar uma senha) e para diagnóstico de falhas.
+- O serviço oficial usa conexões criptografadas em trânsito. O e-mail e o conteúdo das
+  mensagens são criptografados no banco de dados pela aplicação do servidor. O operador
+  mantém as chaves e pode decifrar esses dados. As mensagens e chamadas não têm
+  criptografia de ponta a ponta.
+- Senhas são armazenadas como hashes Argon2id. O servidor armazena um hash do token de
+  renovação de sessão. Fotos de perfil ficam no disco do servidor sem criptografia
+  pela aplicação; para obtê-las pelo serviço, é preciso estar autenticado e ser dono
+  da foto ou compartilhar uma roda com essa pessoa.
+- Usamos o endereço IP para limitar tentativas de cadastro, login e verificação.
+  Componentes do servidor podem gerar registros técnicos de conexão e de erros para
+  operar o serviço e investigar falhas.
+- O token de acesso vale por 15 minutos e pode ser renovado enquanto a sessão estiver
+  válida. A sessão tem validade de 30 dias a partir da criação; a expiração ou
+  revogação não apaga automaticamente seu registro. Contas, histórico e outros dados
+  da roda não têm prazo de exclusão automática definido. A exclusão de uma mensagem
+  a remove do histórico visível, mas seu registro permanece no banco. Dados também
+  podem permanecer em cópias de segurança.
 
-## Contas, rodas e chat de texto
+## Dados no dispositivo e serviços externos
 
-- **E-mail**, **conteúdo das mensagens** e **segredo de MFA** (segundo fator, quando
-  usado) ficam gravados **criptografados em repouso** no banco do servidor
-  (XChaCha20-Poly1305), e não em texto puro.
-- Isso é criptografia **na aplicação do servidor**, não **de ponta a ponta**: quem opera
-  o servidor guarda as chaves de criptografia e, portanto, é tecnicamente capaz de
-  decifrar esses dados (por exemplo, para suporte, investigar abuso ou cumprir uma ordem
-  judicial). Não há criptografia de ponta a ponta nas mensagens; participantes de uma
-  conversa não têm uma forma adicional de verificar que só eles podem ler o conteúdo.
-- Sua senha de conta é protegida por hash (Argon2id, não criptografia reversível) e nunca
-  pode ser recuperada pelo operador, mesmo com acesso ao banco.
-- O e-mail é buscável (por exemplo, para login) por um índice derivado dele por HMAC, sem
-  guardar o e-mail em claro em nenhuma tabela além da sua própria conta (já
-  criptografada).
-- **Rodas são visíveis aos seus membros:** o nome da roda, quem é membro, quem está numa
-  chamada de voz da roda (presença/"espiar") e as mensagens do chat são visíveis para
-  qualquer pessoa que seja membro da mesma roda — não só para quem está na chamada.
-  Quem cria um link ou convite por nome de usuário decide quem entra, mas uma vez
-  membro, essa pessoa vê o que os outros membros veem.
-- **Fotos de perfil são guardadas sem criptografia** no disco do servidor e são visíveis
-  a qualquer pessoa que compartilhe uma roda com você (nos cards da roda, na lista de
-  membros, ao espiar e na chamada) — não apenas durante uma chamada.
+- O app guarda o identificador da sessão e o token de renovação no armazenamento local
+  (`localStorage`) do navegador ou do app Windows, sem criptografia adicional. A senha
+  não é salva pelo μChat. Preferências como modo de interface, fundo e, no Windows,
+  ajustes de áudio e câmera selecionada também podem ser salvas localmente.
+- A versão web é hospedada no **GitHub Pages** e usa um *service worker* para guardar
+  arquivos do app em cache. O instalador do Windows distribuído pelo GitHub usa o
+  **GitHub Releases** para atualizações; a edição MSIX é atualizada pela Microsoft Store.
+  O GitHub pode receber dados técnicos dessas conexões, como seu endereço IP. As
+  solicitações ao GitHub não incluem sua senha ou mensagens de chat.
+- O μChat não vende dados pessoais e não integra publicidade, rastreadores de uso,
+  ferramentas de análise de uso ou envio automático de relatórios de falhas.
 
-## Dados guardados no seu dispositivo
+## Suas opções e contato
 
-O app salva localmente, no seu computador, sua sessão (um token de renovação, não a sua
-senha) para manter você conectado, e a última animação de fundo exibida. Esses dados não
-saem do seu dispositivo, a não ser no uso normal da sessão para falar com o servidor.
-Você pode encerrá-los saindo da conta ("Sair") ou desinstalando o app.
+Você pode editar seu perfil, remover a foto, controlar as permissões de mídia no
+navegador ou no sistema e sair da conta para remover a sessão do armazenamento local.
+Limpar os dados locais do app ou do site remove preferências e arquivos em cache,
+quando aplicável, sem apagar sua conta ou seu histórico no servidor. O app não oferece
+exclusão de conta por autoatendimento.
 
-## O que não fazemos
+Para tirar dúvidas ou solicitar acesso, correção ou exclusão de dados, abra uma
+[issue no GitHub](https://github.com/HeitorMancini/microbates-call-app/issues) pedindo
+um canal privado. A issue é pública: não inclua dados pessoais nem credenciais.
 
-- Não usamos analytics, rastreamento, publicidade nem relatórios de erro automáticos.
-- Não vendemos nem compartilhamos dados com terceiros.
-- O servidor é operado pelo próprio desenvolvedor; nenhum serviço externo recebe seus dados.
-
-## Permissões
-
-- **Microfone:** para transmitir sua voz na chamada.
-- **Captura de tela:** somente quando você aciona o compartilhamento.
-- **Internet:** para se conectar ao servidor.
-
-## Crianças
-
-O μChat não é direcionado a menores de 13 anos e não coleta intencionalmente dados de crianças.
-
-## Alterações
-
-Mudanças nesta política serão publicadas nesta página, com a data de vigência atualizada.
-
-## Contato
-
-Dúvidas ou pedidos sobre seus dados: abra uma issue em https://github.com/HeitorMancini/microbates-call-app/issues
+O μChat não é direcionado a menores de 13 anos e não coleta intencionalmente dados
+de crianças. Alterações nesta política serão publicadas nesta página.
 
 ---
 
 # Privacy Policy — μChat
 
-**Effective date:** December 1, 2026
+[Leia em português](#política-de-privacidade--μchat)
 
-μChat is an app for accounts, rodas (groups), voice calls, screen-sharing and text chat
-for small groups. This policy explains what data the app uses and what happens to it.
+**Last updated:** December 3, 2026
 
-## Data you provide
+This policy applies to μChat for Windows and the installable web app at
+[chat.microbates.com](https://chat.microbates.com). μChat provides text chat and
+calls in groups called **rodas**.
 
-- **Account:** username, email and password, used to create your account and sign in.
-  Your username is what other people use to invite you to a roda.
-- **Profile:** display name and, optionally, a profile photo and an accent color.
-- **Rodas:** the name of the rodas you create or join, and the text messages you send
-  in them.
+## Account, profile, and email verification
 
-## How data is used
+- We use your **username**, **email address**, and **password** to create and secure
+  your account and let you sign in. Other users can use your username to invite you to
+  a roda. Your email address is not shown to other members.
+- Your profile includes a display name and, if you choose, a photo and an accent
+  color. Members of your rodas can see your profile within those rodas.
+- To create a new account, you must verify your email address with a six-digit code
+  that is valid for 10 minutes. **Resend**, our transactional email provider, receives
+  your email address and the email containing the code so it can deliver it. μChat
+  does not send your password or chat messages to Resend for this purpose. Pending
+  registrations expire after 24 hours and are removed by a periodic cleanup process.
 
-When you sign in, the app exchanges your email/password (or a saved session) for a
-temporary credential (an access token, valid for 15 minutes, refreshed automatically
-while the session stays valid) used for calls to the server.
+## Rodas, messages, and calls
 
-During a voice call, your **audio** and, when you choose to share it, your **screen** are
-relayed in real time through the μChat server only to the other participants in the same
-call. **Nothing is recorded**: no audio, video or screen content.
+- The server stores roda and call names, memberships, invitations and their statuses,
+  messages with sender information and timestamps, and each user's reading position
+  to calculate unread messages.
+- Roda members can see the member list, chat history, and who's in each call without
+  joining the call. Signed-in users with a valid invite link or code can see the roda's
+  name and member count before joining.
+- When you use your microphone, turn on your camera, or share a screen, window, or
+  associated audio, the LiveKit server operated by μChat relays that media in real time
+  to other participants in the call. In the web app, you can use your microphone and
+  watch streams; turning on your camera and starting a screen share are Windows app
+  features. μChat does not record calls. Other participants can make their own copies,
+  including by recording media or copying messages.
 
-The server keeps temporary technical logs, such as the IP address of failed login
-attempts and session identifiers, used only for security (for example, blocking repeated
-password guessing) and for troubleshooting.
+## Security, storage, and retention
 
-## Accounts, rodas and text chat
+- The official service encrypts connections in transit. Email addresses and message
+  contents are encrypted in the database by the server application. The server operator
+  holds the keys and can decrypt this data. Messages and calls are not end-to-end
+  encrypted.
+- Passwords are stored as Argon2id hashes. The server stores a hash of the session
+  refresh token. Profile photos are stored on the server's disk without application-level
+  encryption. To retrieve a photo through the service, you must be signed in and either
+  own the photo or share a roda with its owner.
+- We use IP addresses to rate-limit registration, sign-in, and verification attempts.
+  Server components may generate technical connection and error logs to operate the
+  service and troubleshoot problems.
+- Access tokens are valid for 15 minutes and can be renewed while the session remains
+  valid. Sessions expire 30 days after creation; expiry or revocation does not
+  automatically delete the session record. Accounts, chat history, and other roda data
+  have no defined automatic deletion period. Deleting a message removes it from the
+  visible history, but its record remains in the database. Data may also remain in
+  backups.
 
-- Your **email**, **message content** and **MFA secret** (second factor, when used) are
-  stored **encrypted at rest** in the server's database (XChaCha20-Poly1305), not in
-  plain text.
-- This is **server-side application-layer encryption**, not **end-to-end encryption**:
-  whoever operates the server holds the encryption keys and is therefore technically able
-  to decrypt this data (for example, for support, abuse investigation, or to comply with a
-  court order). There is no end-to-end encryption on messages; participants in a
-  conversation have no additional way to verify that only they can read its content.
-- Your account password is protected with a hash (Argon2id, not reversible encryption)
-  and can never be recovered by the operator, even with database access.
-- Email is searchable (e.g. for login) via an HMAC-derived index, without storing the
-  email in plain text in any table other than your own account (already encrypted).
-- **Rodas are visible to their members:** the roda's name, who its members are, who is in
-  one of its voice calls (presence/"peek"), and its chat messages are visible to anyone
-  who is a member of the same roda — not just to people currently in the call. Whoever
-  creates a link or username invite decides who joins, but once someone is a member, they
-  see what other members see.
-- **Profile photos are stored unencrypted** on the server's disk and are visible to
-  anyone who shares a roda with you (on roda cards, the member list, while peeking, and
-  in calls) — not only during a call.
+## On-device data and external services
 
-## Data stored on your device
+- The app stores the session ID and refresh token in the browser's or Windows app's
+  local storage (`localStorage`) without additional encryption. μChat does not save
+  your password on your device. Preferences such as interface mode and background,
+  and on Windows, audio settings and selected camera, may also be stored locally.
+- **GitHub Pages** hosts the web app, which uses a service worker to cache app files.
+  The Windows app distributed through GitHub uses **GitHub Releases** for updates;
+  the MSIX edition is updated through the Microsoft Store. GitHub may receive
+  technical connection data such as your IP address. Requests to GitHub do not
+  include your password or chat messages.
+- μChat does not sell personal data or use built-in ads, usage trackers, usage analytics,
+  or automatic crash reporting.
 
-The app stores locally, on your computer, your session (a refresh token, not your
-password) to keep you signed in, and the last background animation shown. This data does
-not leave your device except for normal session use when talking to the server. You can
-clear it by signing out or uninstalling the app.
+## Your choices and contact
 
-## What we don't do
+You can edit your profile, remove your profile photo, control media permissions in your
+browser or operating system, and sign out to remove the session from local storage.
+Clearing local app or site data removes preferences and cached files where applicable,
+without deleting your account or server-side history. The app does not offer self-service
+account deletion.
 
-- No analytics, tracking, advertising or automatic crash reporting.
-- We do not sell or share data with third parties.
-- The server is run by the developer; no external service receives your data.
+To ask a question or request access to, correction of, or deletion of your data, open a
+[GitHub issue](https://github.com/HeitorMancini/microbates-call-app/issues) asking for
+a private channel. Issues are public: do not include personal data or credentials.
 
-## Permissions
-
-- **Microphone:** to transmit your voice in the call.
-- **Screen capture:** only when you start screen sharing.
-- **Internet:** to connect to the server.
-
-## Children
-
-μChat is not directed at children under 13 and does not knowingly collect data from children.
-
-## Changes
-
-Changes to this policy will be posted on this page with an updated effective date.
-
-## Contact
-
-Questions or requests about your data: open an issue at https://github.com/HeitorMancini/microbates-call-app/issues
-
+μChat is not directed at children under 13 and does not knowingly collect personal data
+from children. Changes to this policy will be published on this page.
