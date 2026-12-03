@@ -821,6 +821,7 @@ test.describe('aparência:', () => {
   });
 
   test('fundo sutil é único, usa mesma preferência e preserva cena na call', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await signIn(page);
     await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '0.42');
     await expect(page.locator('.fundo-ascii')).toHaveCount(1);
@@ -840,7 +841,15 @@ test.describe('aparência:', () => {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /^Roda Demo/ }).click();
     await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeVisible();
-    await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '1');
+    await expect(page.locator('.camada-fundo')).toHaveCSS('opacity', '0.42');
+    const viewport = page.viewportSize()!;
+    const fundo = page.locator('.fundo-ascii canvas');
+    const larguraFundo = await fundo.getAttribute('width');
+    const alturaFundo = await fundo.getAttribute('height');
+    await page.setViewportSize({ width: viewport.width - 80, height: viewport.height - 40 });
+    await expect(fundo).toHaveAttribute('width', larguraFundo!);
+    await expect(fundo).toHaveAttribute('height', alturaFundo!);
+    await page.setViewportSize(viewport);
     await page.getByRole('button', { name: 'Voltar à home' }).click();
     await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('sheeshcord:ultima-cena'))).toBe(cena);
@@ -877,33 +886,24 @@ test.describe('aparência:', () => {
 });
 
 test.describe('refinos:', () => {
-  test('switch rápido compartilha formato com ajustes e cabe no cabeçalho compacto', async ({ page }) => {
+  test('modo compacto e expandido continuam acessíveis pelos ajustes', async ({ page }) => {
     test.setTimeout(60_000);
     await signIn(page);
-    const alternar = page.getByRole('switch', { name: 'Interface expandida' });
-    await expect(alternar).toBeChecked();
-    await alternar.click();
-    await expect(page.locator('.janela-home')).toHaveClass(/compacta/);
-    await expect(alternar).not.toBeChecked();
-    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:interface'))).toBe('compacta');
-    await page.setViewportSize({ width: 320, height: 760 });
-    const limites = await alternar.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      const frame = el.closest('.janela-home')!.getBoundingClientRect();
-      return { altura: r.height, dentro: r.left >= frame.left && r.right <= frame.right };
-    });
-    expect(limites.altura).toBeGreaterThanOrEqual(44);
-    expect(limites.dentro).toBe(true);
-    await alternar.focus();
-    await page.keyboard.press('Space');
-    await expect(alternar).toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Interface expandida' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     await expect(page.getByRole('radio', { name: /^Expandida/ })).toBeChecked();
     await page.getByRole('radio', { name: /^Compacta/ }).check();
     await page.getByRole('button', { name: 'Pronto', exact: true }).click();
-    await expect(alternar).not.toBeChecked();
+    await expect(page.locator('.janela-home')).toHaveClass(/compacta/);
+    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:interface'))).toBe('compacta');
+    await page.setViewportSize({ width: 320, height: 760 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expectNoA11yViolations(page);
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('radio', { name: /^Expandida/ }).check();
+    await page.getByRole('button', { name: 'Pronto', exact: true }).click();
+    await expect(page.locator('.janela-home')).not.toHaveClass(/compacta/);
+    expect(await page.evaluate(() => localStorage.getItem('sheeshcord:interface'))).toBe('expandida');
   });
 
   test('login e cadastro mantêm os grupos próximos e todos os controles dentro do card', async ({ page }, info) => {

@@ -38,6 +38,40 @@ async function atual() {
   return getCurrentWindow();
 }
 
+/** Deslocamento relativo em pixels CSS, sem consultas por quadro durante o arraste. */
+export function acompanharMovimento(aoMover: (dx: number, dy: number) => void) {
+  if (!ativa) return;
+  let ativo = true;
+  const cancelar: Array<() => void> = [];
+  void tentar(async () => {
+    const janela = await atual();
+    if (!ativo) return;
+    let fator = devicePixelRatio || 1;
+    let anterior: { x: number; y: number } | null = null;
+    const guardar = (parar: () => void) => {
+      if (ativo) cancelar.push(parar);
+      else parar();
+    };
+    const observarEscala = janela.onScaleChanged(({ payload }) => {
+      fator = payload.scaleFactor;
+    }).then(guardar);
+    const observarPosicao = janela.onMoved(({ payload: posicao }) => {
+      if (!ativo) return;
+      if (anterior) aoMover((posicao.x - anterior.x) / fator, (posicao.y - anterior.y) / fator);
+      anterior = posicao;
+    }).then(guardar);
+    await Promise.all([observarEscala, observarPosicao]);
+    if (ativo && !anterior) {
+      const posicao = await janela.outerPosition();
+      anterior ??= posicao;
+    }
+  });
+  return () => {
+    ativo = false;
+    cancelar.forEach((parar) => parar());
+  };
+}
+
 async function tentar(acao: () => Promise<unknown>) {
   if (!ativa) return;
   try {
@@ -54,10 +88,8 @@ export const alternarMaximizar = () => {
     if (numero === pedido && permiteMaximizar) {
       await tentar(async () => {
         const w = await atual();
-        const maximizada = await w.isMaximized();
         if (numero !== pedido) return;
         estadoTransicao.ativa = true;
-        estadoTransicao.tamanho = maximizada ? null : { width: screen.availWidth, height: screen.availHeight };
         try {
           await w.toggleMaximize();
           if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !document.hidden) {
@@ -65,7 +97,6 @@ export const alternarMaximizar = () => {
           }
         } finally {
           estadoTransicao.ativa = false;
-          estadoTransicao.tamanho = null;
         }
       });
     }
@@ -137,7 +168,6 @@ export function animarPara(alvo: Tamanho, opcoes: OpcoesJanela): Promise<void> {
     const fim = area
       ? { width: Math.min(alvo.width, area.w), height: Math.min(alvo.height, area.h) }
       : alvo;
-    estadoTransicao.tamanho = fim;
     const cx = pos.x + ini.width / 2;
     const cy = pos.y + ini.height / 2;
 
@@ -215,7 +245,6 @@ export function animarPara(alvo: Tamanho, opcoes: OpcoesJanela): Promise<void> {
     } finally {
       if (numero === pedido) {
         estadoTransicao.ativa = false;
-        estadoTransicao.tamanho = null;
       }
     }
   };

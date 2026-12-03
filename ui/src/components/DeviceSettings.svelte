@@ -110,7 +110,9 @@
   <h3>Sobre e atualizações</h3>
   <div class="grupo">
     <span class="rotulo">Versão {versao}</span>
-    {#if !web}
+    {#if store.update.status === 'managedByStore'}
+      <span class="opcao">Atualizações pela Microsoft Store.</span>
+    {:else if !web}
       <div class="fundo-linha">
         <button type="button" class="botao" onclick={verificar} disabled={verificando}>
           {verificando ? 'Verificando…' : 'Verificar atualizações'}

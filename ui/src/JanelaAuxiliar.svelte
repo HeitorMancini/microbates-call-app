@@ -43,7 +43,7 @@
 <svelte:window onresize={atualizarMaximizacao} />
 
 {#if tipo === 'call'}
-  <FundoAscii escuro />
+  <FundoAscii suave />
   {#if store.presente}
     <RoomScreen {auth} {chat} {rodas} {store} {maximizada} onmaximizar={maximizar}
       onconfiguracoes={configAvulsa ? onconfiguracoes : undefined} />

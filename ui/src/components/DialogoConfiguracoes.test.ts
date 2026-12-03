@@ -32,6 +32,14 @@ describe('DialogoConfiguracoes', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('indica que o pacote MSIX é atualizado pela Microsoft Store', async () => {
+    const { store } = montar();
+    store.update = { status: 'managedByStore' };
+
+    expect(await screen.findByText('Atualizações pela Microsoft Store.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verificar atualizações' })).toBeNull();
+  });
+
   it('dono ainda confirma exclusão, pode convidar e vê erro', async () => {
     const h = montar();
     await fireEvent.click(screen.getByRole('button', { name: 'Convidar' }));

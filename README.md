@@ -123,6 +123,23 @@ pnpm tauri build --bundles nsis
 > `CARGO_TARGET_DIR` curto, como `C:\t`. Ao criar uma tag `v*`, o workflow `release.yml`
 > gera o instalador e o anexa ao GitHub Release.
 
+### Pacote MSIX para a Microsoft Store
+
+Com o Windows SDK instalado, compile o executável x64 e gere o pacote com os valores
+exatos de **Gerenciamento do produto → Identidade do produto** no Partner Center:
+
+```powershell
+$env:CARGO_TARGET_DIR = 'C:\t'
+pnpm tauri build --no-bundle
+.\scripts\package-msix.ps1 -PackageName '<Identity/Name>' -Publisher '<Identity/Publisher>' `
+  -PublisherDisplayName '<Properties/PublisherDisplayName>' -DisplayName '<nome reservado>'
+```
+
+O `.msix` sai em `dist/msix/`. A versão padrão vem de `tauri.conf.json`, com `.0`
+no fim; para definir outra, use `-PackageVersion`. A Microsoft Store assina o pacote
+na publicação e gerencia as atualizações dessa instalação. O pacote utiliza o
+WebView2 Runtime do Windows.
+
 ### Atualização automática (OTA)
 
 O app verifica `releases/latest/download/latest.json` ao abrir e a cada 30 min, baixa a

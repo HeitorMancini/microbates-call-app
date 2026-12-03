@@ -39,20 +39,14 @@ function montar(opts: { rodas?: ReturnType<typeof criarRoda>[]; convites?: boole
 }
 
 describe('HomeScreen', () => {
-  it('switch do cabeçalho troca o formato e acompanha a preferência dos ajustes', async () => {
+  it('troca o formato nos ajustes, sem um seletor no cabeçalho', async () => {
     const user = userEvent.setup();
     const h = montar();
-    const alternar = screen.getByRole('switch', { name: 'Interface expandida' });
-    expect(alternar).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('switch', { name: 'Interface expandida' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Trocar fundo' })).toBeNull();
-    await user.click(alternar);
-    expect(h.preferencias.modo).toBe('compacta');
-    expect(alternar).toHaveAttribute('aria-checked', 'false');
-    await user.keyboard(' ');
-    expect(h.preferencias.modo).toBe('expandida');
     await user.click(screen.getByRole('button', { name: 'Configurações' }));
     await user.click(screen.getByRole('radio', { name: /^Compacta/ }));
-    expect(alternar).toHaveAttribute('aria-checked', 'false');
+    expect(h.preferencias.modo).toBe('compacta');
     expect(screen.getByRole('button', { name: 'Trocar fundo' })).toBeInTheDocument();
   });
 

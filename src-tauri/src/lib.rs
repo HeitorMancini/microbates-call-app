@@ -287,8 +287,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(aux_windows::evento)
         .setup(|app| {
-            app.manage(update::UpdateService::new());
-            if !cfg!(debug_assertions) {
+            let updater = update::UpdateService::new();
+            let run_updater =
+                !cfg!(debug_assertions) && updater.state() == update::UpdateState::Idle;
+            app.manage(updater);
+            if run_updater {
                 tauri::async_runtime::spawn(update::run(app.handle().clone()));
             }
             let sink = Arc::new(TauriSink(app.handle().clone()));

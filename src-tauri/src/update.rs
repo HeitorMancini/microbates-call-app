@@ -15,6 +15,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum UpdateState {
     Idle,
+    ManagedByStore,
     Downloading { percent: Option<u8> },
     Ready { version: String },
 }
@@ -29,10 +30,30 @@ pub struct UpdateService {
     pending: Mutex<Option<(Update, Vec<u8>)>>,
 }
 
+#[cfg(windows)]
+fn has_package_identity() -> bool {
+    use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+
+    let mut length = 0;
+    // A chamada sem buffer só mede o nome. Um app fora de MSIX não tem identidade.
+    unsafe { GetCurrentPackageFullName(&mut length, None) == ERROR_INSUFFICIENT_BUFFER }
+}
+
+#[cfg(not(windows))]
+fn has_package_identity() -> bool {
+    false
+}
+
 impl UpdateService {
     pub fn new() -> Self {
+        let state = if has_package_identity() {
+            UpdateState::ManagedByStore
+        } else {
+            UpdateState::Idle
+        };
         Self {
-            state: Mutex::new(UpdateState::Idle),
+            state: Mutex::new(state),
             pending: Mutex::new(None),
         }
     }
@@ -71,11 +92,10 @@ impl Default for UpdateService {
 /// Devolve `true` quando há versão nova (já baixada ou em andamento).
 async fn check_once(app: &AppHandle) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
     let svc = app.state::<UpdateService>();
-    if matches!(
-        svc.state(),
-        UpdateState::Ready { .. } | UpdateState::Downloading { .. }
-    ) {
-        return Ok(true);
+    match svc.state() {
+        UpdateState::ManagedByStore => return Ok(false),
+        UpdateState::Ready { .. } | UpdateState::Downloading { .. } => return Ok(true),
+        UpdateState::Idle => {}
     }
     let Some(update) = app.updater()?.check().await? else {
         return Ok(false);
