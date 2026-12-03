@@ -222,6 +222,52 @@ async fn viewer_token_is_subscribe_only_with_viewer_prefix() {
 }
 
 #[tokio::test]
+async fn camera_tokens_are_scoped_and_do_not_replace_voice_or_screen_viewers() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let app = app(pool.clone());
+    let (access_token, user_id) = register(app.clone(), "camila").await;
+    let roda = chat_store::repo::rodas::create_roda(&pool, user_id, "Roda da câmera")
+        .await
+        .unwrap();
+    let call_id = roda.calls[0].id;
+    let issue = |mode| {
+        send(
+            app.clone(),
+            authed_post(
+                "/token",
+                &access_token,
+                json!({ "room": call_id, "viewer": true, "camera": mode }),
+            ),
+        )
+    };
+
+    let (status, body) = issue("publish").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["camera"], "publish");
+    let publisher = decode_claims(body["token"].as_str().unwrap());
+    assert_eq!(publisher["sub"], format!("viewer~camera~{user_id}"));
+    assert_eq!(publisher["video"]["room"], format!("call-{call_id}"));
+    assert_eq!(publisher["video"]["canPublish"], true);
+    assert_eq!(publisher["video"]["canPublishSources"], json!(["camera"]));
+    assert_eq!(publisher["video"]["canSubscribe"], false);
+    assert_eq!(publisher["video"]["canPublishData"], false);
+
+    let (status, body) = issue("watch").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["camera"], "watch");
+    let viewer = decode_claims(body["token"].as_str().unwrap());
+    assert!(viewer["sub"].as_str().unwrap().starts_with("viewer~watch~"));
+    assert_eq!(viewer["video"]["canPublish"], false);
+    assert_eq!(viewer["video"]["canSubscribe"], true);
+    let (status, body) = issue("watch").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let other_window = decode_claims(body["token"].as_str().unwrap());
+    assert_ne!(other_window["sub"], viewer["sub"]);
+}
+
+#[tokio::test]
 async fn non_member_403() {
     let Some(pool) = test_pool().await else {
         return;

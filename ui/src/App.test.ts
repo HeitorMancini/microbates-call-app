@@ -130,19 +130,16 @@ describe('App', () => {
     ));
   });
 
-  it.each(['compacta', 'expandida'] as const)('fecha e reabre a janela de call sem sair no modo %s', async (modo) => {
+  it('fecha e reabre a janela de call sem sair no modo compacto', async () => {
     vi.mocked(isTauri).mockReturnValue(true);
     vi.mocked(janelaAuxiliar).mockClear();
     vi.mocked(listen).mockClear();
     vi.mocked(servirJanelas).mockClear();
     try {
       const preferencias = new PreferenciasInterface(null);
-      preferencias.setModo(modo);
+      preferencias.setModo('compacta');
       const { store } = await montar(true, preferencias);
       const sair = vi.spyOn(store, 'leave');
-      if (modo === 'expandida') {
-        await fireEvent.click(await screen.findByRole('button', { name: 'Abrir em outra janela' }));
-      }
       await vi.waitFor(() => expect(janelaAuxiliar).toHaveBeenCalledWith('call', true));
       const fechado = vi.mocked(listen).mock.lastCall?.[1];
       fechado?.({ event: 'auxiliar-fechada', id: 0, payload: 'call' });
@@ -152,14 +149,8 @@ describe('App', () => {
       await fireEvent.click(await screen.findByRole('button', { name: 'Voltar' }));
       await vi.waitFor(() => expect(janelaAuxiliar).toHaveBeenCalledWith('call', true));
       expect(store.presente).toBe(true);
-      if (modo === 'expandida') {
-        vi.mocked(servirJanelas).mock.lastCall?.[1].integrar();
-        expect(await screen.findByRole('button', { name: 'Abrir em outra janela' })).toBeInTheDocument();
-        expect(sair).not.toHaveBeenCalled();
-      } else {
-        await fireEvent.click(screen.getByRole('button', { name: 'Configurações' }));
-        expect(janelaAuxiliar).toHaveBeenCalledWith('configuracoes', true);
-      }
+      await fireEvent.click(screen.getByRole('button', { name: 'Configurações' }));
+      expect(janelaAuxiliar).toHaveBeenCalledWith('configuracoes', true);
     } finally {
       vi.mocked(isTauri).mockReturnValue(false);
     }

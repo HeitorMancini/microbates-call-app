@@ -52,6 +52,111 @@ async fn wait_for(what: &str, limit: Duration, mut check: impl FnMut() -> bool) 
     }
 }
 
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires a physical webcam and LIVEKIT_SERVER_BIN"]
+async fn hardware_camera_publishes_on_voice_connection_and_releases_on_stop() {
+    use futures_util::StreamExt;
+    use livekit::prelude::{RemoteTrack, Room, RoomEvent, RoomOptions, TrackSource};
+    use livekit::webrtc::video_stream::native::NativeVideoStream;
+
+    let bin = find_livekit_server().expect("set LIVEKIT_SERVER_BIN");
+    let log = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("camera-livekit-server.log");
+    let server = LiveKitServer::start(&bin, &log).await.unwrap();
+    let room = "call-webcam-smoke";
+    let hub = MediaHub::default();
+    let transport = LiveKitTransport::with_options(
+        hub.clone(),
+        TransportOptions {
+            hardware_encoder: false,
+            screen_codec: livekit::options::VideoCodec::VP8,
+            ..Default::default()
+        },
+    );
+    let cameras = LiveKitTransport::list_cameras().await.unwrap();
+    let camera = cameras.first().expect("connect a webcam").id.clone();
+    let session = transport
+        .connect(
+            &server.ws_url(),
+            &build_token(API_SECRET, room, "camera-alice"),
+        )
+        .await
+        .unwrap();
+    let (viewer, mut events) = Room::connect(
+        &server.ws_url(),
+        &build_token(API_SECRET, room, "camera-bob"),
+        RoomOptions::default(),
+    )
+    .await
+    .unwrap();
+    let screen = FakeScreen::new(hub);
+    screen
+        .start(FAKE_MONITOR_ID, ScreenPreset::P720Fps30, false)
+        .await
+        .unwrap();
+    transport
+        .publish_screen(ScreenPreset::P720Fps30, false)
+        .await
+        .unwrap();
+
+    for _ in 0..2 {
+        transport
+            .start_camera("webcam-smoke", Some(camera.clone()), |error| {
+                eprintln!("{error}");
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if let RoomEvent::TrackSubscribed {
+                    track: RemoteTrack::Video(track),
+                    participant,
+                    publication,
+                } = events.recv().await.expect("viewer disconnected")
+                {
+                    if publication.source() != TrackSource::Camera {
+                        continue;
+                    }
+                    assert_eq!(participant.identity().as_str(), session.local_identity);
+                    let mut stream = NativeVideoStream::new(track.rtc_track());
+                    stream.next().await.expect("camera never delivered a frame");
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("receive camera frame on the voice participant");
+        transport.stop_camera().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let RoomEvent::TrackUnpublished { publication, .. } =
+                    events.recv().await.expect("viewer disconnected")
+                {
+                    if publication.source() == TrackSource::Camera {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("camera track removed after stopping");
+    }
+    assert_eq!(viewer.remote_participants().len(), 1);
+    let remotes = viewer.remote_participants();
+    let alice = remotes.values().next().unwrap();
+    let publications = alice.track_publications();
+    assert!(publications
+        .values()
+        .any(|pubn| pubn.source() == TrackSource::Screenshare));
+    assert!(publications
+        .values()
+        .any(|pubn| pubn.source() == TrackSource::Microphone));
+    transport.set_microphone_muted(true).await.unwrap();
+    screen.stop().await;
+    transport.disconnect().await;
+    viewer.close().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_clients_exchange_tone_and_test_pattern() {
     let Some(bin) = find_livekit_server() else {

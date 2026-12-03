@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { AuthStore } from '../lib/auth.svelte';
+  import type { CameraTracks } from '../lib/camera';
   import { TAMANHO_SALA } from '../lib/janela';
   import { ordemDeChegada, posicoes, type Modo } from '../lib/roda';
   import { criarEnvelope } from '../lib/voz';
@@ -16,10 +17,12 @@
     onvolume,
     auth,
     avatarKeyOf,
+    cameras,
     modo = $bindable<Modo>('roda'),
   }: {
     auth?: AuthStore;
     avatarKeyOf?: (id: string) => string | null | undefined;
+    cameras?: CameraTracks;
     participants: Participant[];
     backend: Backend;
     volumeOf?: (id: string) => number;
@@ -136,6 +139,7 @@
         {#if participant}
           <Blob
             {participant}
+            camera={cameras && Object.hasOwn(cameras, id) ? cameras[id] : undefined}
             pequeno={id === ajustando ? false : (layout.blobs.get(id)?.pequeno ?? false)}
             assistindo={id === assistindo}
             onassistir={() => (assistindo = id)}

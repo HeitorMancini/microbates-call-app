@@ -22,6 +22,8 @@ impl Default for HttpTokenProvider {
 struct TokenRequest<'a> {
     room: &'a str,
     viewer: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camera: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -95,10 +97,23 @@ impl HttpTokenProvider {
 
     /// Subscribe-only credentials for the WebView video viewer.
     pub async fn fetch_viewer_token(&self, params: &JoinParams) -> Result<Credentials, BoxError> {
-        self.request(params, true).await.map_err(Into::into)
+        // Older servers ignore `camera` and still return their subscribe-only
+        // viewer credentials. Newer ones give each window a separate identity.
+        self.request_for(params, true, Some("watch"))
+            .await
+            .map_err(Into::into)
     }
 
     async fn request(&self, params: &JoinParams, viewer: bool) -> Result<Credentials, TokenError> {
+        self.request_for(params, viewer, None).await
+    }
+
+    async fn request_for(
+        &self,
+        params: &JoinParams,
+        viewer: bool,
+        camera: Option<&'static str>,
+    ) -> Result<Credentials, TokenError> {
         let endpoint = token_endpoint(&params.server_url);
         let res = self
             .client
@@ -107,6 +122,7 @@ impl HttpTokenProvider {
             .json(&TokenRequest {
                 room: &params.room,
                 viewer,
+                camera,
             })
             .send()
             .await

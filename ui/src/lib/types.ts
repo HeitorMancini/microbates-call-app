@@ -1,4 +1,5 @@
 // Tipos do contrato IPC (CONTRACT.md).
+import type { CameraListener } from './camera';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error';
 
@@ -237,4 +238,11 @@ export interface Backend {
   getAppVersion(): Promise<string>;
   /** Abre o canal de vídeo (decodificado pela WebView, com aceleração de hardware). */
   openVideo(): Promise<VideoSession>;
+  watchCameras?(listener: CameraListener): Unlisten;
+  camera?: {
+    list(): Promise<Device[]>;
+    start(callId: string, deviceId: string | null): Promise<void>;
+    stop(): Promise<void>;
+    onError(listener: (error: string) => void): Promise<Unlisten>;
+  };
 }

@@ -2,6 +2,7 @@
   import type { AuthStore } from '../lib/auth.svelte';
   import { untrack } from 'svelte';
   import type { ChatStore } from '../lib/chat.svelte';
+  import type { CameraTracks } from '../lib/camera';
   import type { RodaStore } from '../lib/rodas.svelte';
   import type { RoomStore } from '../lib/room.svelte';
   import { arrastavel } from '../lib/janela';
@@ -28,14 +29,12 @@
     onrodas,
     onmaximizar,
     maximizada = false,
-    ondestaque,
-    onintegrar,
     onconfiguracoes,
     embutida = false,
   }: {
     store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore;
     onrodas?: () => void; onmaximizar?: () => void; maximizada?: boolean; preferencias?: PreferenciasInterface;
-    ondestaque?: () => void; onintegrar?: () => void; onconfiguracoes?: () => void; embutida?: boolean;
+    onconfiguracoes?: () => void; embutida?: boolean;
   } = $props();
 
   const STATUS_LABEL: Record<ConnectionStatus, string> = {
@@ -50,6 +49,18 @@
   let convidarOpen = $state(false);
   let chatAberto = $state(false);
   let botaoChat: HTMLButtonElement | undefined = $state();
+  let cameras = $state.raw<CameraTracks>({});
+
+  $effect(() => {
+    const callId = store.call?.id;
+    if (!callId || store.status !== 'connected' || store.busy || store.trocando) return;
+    const show = (tracks: CameraTracks) => (cameras = tracks);
+    const stop = store.backend.watchCameras?.(show);
+    return () => {
+      stop?.();
+      cameras = {};
+    };
+  });
 
   // A roda "ao vivo" (calls e papel atualizados por WS) vence o instantâneo guardado na entrada.
   const roda = $derived(rodas.rodas.find((r) => r.id === store.roda?.id) ?? store.roda);
@@ -120,7 +131,7 @@
 
 <div class="sala" class:embutida>
   <main class="area-palco" aria-label="Sala {store.roomName}">
-    <Palco participants={store.participants} backend={store.backend} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
+    <Palco participants={store.participants} backend={store.backend} {cameras} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
   </main>
 
   {#if !embutida}
@@ -151,13 +162,7 @@
     {/if}
   </div>
 
-  {#snippet janela()}
-    <button type="button" class="controle-call" aria-label={ondestaque ? 'Abrir em outra janela' : 'Integrar à home'}
-      title={ondestaque ? 'Abrir em outra janela' : 'Integrar à home'} onclick={ondestaque ?? onintegrar}>
-      <Icon name={ondestaque ? 'expand' : 'shrink'} size={25} />
-    </button>
-  {/snippet}
-  <ControlBar {store} {chatAberto} janela={ondestaque || onintegrar ? janela : undefined}>
+  <ControlBar {store} {chatAberto}>
     {#snippet chamada()}
       <div class="identidade-call">
         <h1 class="sr-only" tabindex="-1">{store.roomName}</h1>

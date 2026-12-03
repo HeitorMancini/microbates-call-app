@@ -99,12 +99,15 @@ struct TokenRequest {
     room: String,
     #[serde(default)]
     viewer: bool,
+    camera: Option<crate::livekit::CameraMode>,
 }
 
 #[derive(Debug, Serialize)]
 struct TokenResponse {
     token: String,
     url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camera: Option<crate::livekit::CameraMode>,
 }
 
 /// `call.roda_id`'s roda must exist and not be soft-deleted. `get_call`/`get_member_role`
@@ -176,8 +179,12 @@ async fn issue_token(
         &display_name,
         crate::livekit::TOKEN_TTL,
         crate::livekit::unix_now(),
-        req.viewer,
+        req.viewer || req.camera.is_some(),
     );
+    let claims = match req.camera {
+        Some(mode) => claims.for_camera(user.user_id, mode),
+        None => claims,
+    };
     let token = match crate::livekit::encode(&claims, &state.config.livekit_api_secret) {
         Ok(token) => token,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "erro interno"),
@@ -186,6 +193,7 @@ async fn issue_token(
     Json(TokenResponse {
         token,
         url: state.config.livekit_url.clone(),
+        camera: req.camera,
     })
     .into_response()
 }

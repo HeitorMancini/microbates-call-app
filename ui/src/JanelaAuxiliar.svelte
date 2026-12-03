@@ -11,9 +11,9 @@
   import type { RoomStore } from './lib/room.svelte';
   import { aplicarDestaque, destaqueDoPerfil } from './lib/tema';
 
-  let { tipo, auth, chat, rodas, store, onintegrar, onconfiguracoes }: {
+  let { tipo, auth, chat, rodas, store, onconfiguracoes }: {
     tipo: JanelaAuxiliar; auth: AuthStore; chat: ChatStore; rodas: RodaStore; store: RoomStore;
-    onintegrar: () => void; onconfiguracoes: () => void;
+    onconfiguracoes: () => void;
   } = $props();
   let convidando = $state(false);
   let maximizada = $state(false);
@@ -46,7 +46,6 @@
   <FundoAscii escuro />
   {#if store.presente}
     <RoomScreen {auth} {chat} {rodas} {store} {maximizada} onmaximizar={maximizar}
-      onintegrar={configAvulsa ? undefined : onintegrar}
       onconfiguracoes={configAvulsa ? onconfiguracoes : undefined} />
   {/if}
 {:else}

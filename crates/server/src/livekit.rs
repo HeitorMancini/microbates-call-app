@@ -27,6 +27,8 @@ pub struct VideoGrant {
     pub can_publish: bool,
     pub can_subscribe: bool,
     pub can_publish_data: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can_publish_sources: Vec<String>,
     /// Grants `RoomService` admin calls (e.g. `ListParticipants`). Only ever set by
     /// [`build_admin_claims`]; omitted from the JWT entirely for every regular
     /// join/viewer grant so old LiveKit servers that reject unknown fields are
@@ -68,9 +70,9 @@ pub fn unique_identity(name: &str) -> String {
     format!("{}-{}", name.trim(), &suffix[..8])
 }
 
-/// Identities starting with this prefix belong to the subscribe-only video viewer that the
-/// WebView opens next to the native participant; the native client hides them from the roster.
+/// Auxiliary video connections use this prefix so they are excluded from the roster.
 pub const VIEWER_IDENTITY_PREFIX: &str = "viewer~";
+const CAMERA_IDENTITY_PREFIX: &str = "viewer~camera~";
 
 pub fn build_claims(api_key: &str, room: &str, name: &str, ttl: Duration, now: u64) -> Claims {
     build_claims_for(api_key, room, name, ttl, now, false)
@@ -102,6 +104,7 @@ pub fn build_claims_for(
             can_publish: !viewer,
             can_subscribe: true,
             can_publish_data: !viewer,
+            can_publish_sources: vec![],
             room_admin: false,
             room_list: false,
         },
@@ -143,9 +146,36 @@ pub fn build_account_claims(
             can_publish: !viewer,
             can_subscribe: true,
             can_publish_data: !viewer,
+            can_publish_sources: vec![],
             room_admin: false,
             room_list: false,
         },
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CameraMode {
+    Watch,
+    Publish,
+}
+
+impl Claims {
+    /// Changes a regular viewer grant into an auxiliary camera connection. A stable
+    /// publisher identity keeps one camera per account; viewers can coexist per window.
+    pub fn for_camera(mut self, user_id: uuid::Uuid, mode: CameraMode) -> Self {
+        match mode {
+            CameraMode::Watch => {
+                self.sub = format!("{VIEWER_IDENTITY_PREFIX}watch~{}", self.jti);
+            }
+            CameraMode::Publish => {
+                self.sub = format!("{CAMERA_IDENTITY_PREFIX}{user_id}");
+                self.video.can_publish = true;
+                self.video.can_publish_sources = vec!["camera".into()];
+                self.video.can_subscribe = false;
+            }
+        }
+        self
     }
 }
 
@@ -170,6 +200,7 @@ fn build_admin_claims(api_key: &str, room: &str, ttl: Duration, now: u64) -> Cla
             can_publish: false,
             can_subscribe: false,
             can_publish_data: false,
+            can_publish_sources: vec![],
             room_admin: true,
             room_list: true,
         },

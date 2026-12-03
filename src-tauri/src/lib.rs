@@ -2,11 +2,11 @@
 //! [`room::RoomService`], que usa `sheeshcord_core` com a mídia real de `crates/media`
 //! (ou fontes sintéticas com `SHEESHCORD_FAKE_MEDIA=1`).
 
+mod aux_windows;
 pub mod model;
 pub mod room;
 pub mod update;
 mod window_bounds;
-mod aux_windows;
 
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ fn hardware_encoder_enabled(value: Option<&str>) -> bool {
 
 /// Monta as dependências reais (LiveKit + servidor HTTP) com fontes de mídia reais
 /// ou sintéticas.
-pub fn media_dependencies(hub: &MediaHub, fake: bool) -> Dependencies {
+fn media_dependencies(hub: &MediaHub, fake: bool) -> (Dependencies, Arc<LiveKitTransport>) {
     let (audio, screen): (Arc<dyn AudioSource>, Arc<dyn ScreenCapture>) = if fake {
         tracing::info!("{FAKE_MEDIA_ENV}=1: usando mídia sintética");
         (
@@ -71,20 +71,22 @@ pub fn media_dependencies(hub: &MediaHub, fake: bool) -> Dependencies {
             real_screen(hub),
         )
     };
-    Dependencies {
+    let transport = Arc::new(LiveKitTransport::with_options(
+        hub.clone(),
+        TransportOptions {
+            hardware_encoder: hardware_encoder_enabled(
+                std::env::var(HW_ENCODER_ENV).ok().as_deref(),
+            ),
+            ..TransportOptions::default()
+        },
+    ));
+    let deps = Dependencies {
         tokens: Arc::new(HttpTokenProvider::new()),
-        transport: Arc::new(LiveKitTransport::with_options(
-            hub.clone(),
-            TransportOptions {
-                hardware_encoder: hardware_encoder_enabled(
-                    std::env::var(HW_ENCODER_ENV).ok().as_deref(),
-                ),
-                ..TransportOptions::default()
-            },
-        )),
+        transport: transport.clone(),
         audio,
         screen,
-    }
+    };
+    (deps, transport)
 }
 
 #[cfg(windows)]
@@ -192,6 +194,57 @@ async fn stop_screen_share(svc: State<'_, RoomService>) -> Result<(), RoomError>
 }
 
 #[tauri::command]
+async fn list_cameras() -> Result<Vec<sheeshcord_core::Device>, String> {
+    #[cfg(windows)]
+    {
+        LiveKitTransport::list_cameras().await
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(vec![])
+    }
+}
+
+#[tauri::command]
+async fn start_camera(
+    svc: State<'_, RoomService>,
+    transport: State<'_, Arc<LiveKitTransport>>,
+    app: AppHandle,
+    call_id: String,
+    device_id: Option<String>,
+) -> Result<(), String> {
+    if svc.joined().map_err(|error| error.to_string())?.room != call_id {
+        return Err(RoomError::NotConnected.to_string());
+    }
+    #[cfg(windows)]
+    {
+        transport
+            .start_camera(&call_id, device_id, move |error| {
+                let _ = app.emit("room://camera-error", error);
+            })
+            .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (transport, app, device_id);
+        Err("A câmera está disponível no Windows.".into())
+    }
+}
+
+#[tauri::command]
+async fn stop_camera(transport: State<'_, Arc<LiveKitTransport>>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        transport.stop_camera().await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = transport;
+        Ok(())
+    }
+}
+
+#[tauri::command]
 async fn viewer_credentials(
     svc: State<'_, RoomService>,
     tokens: State<'_, HttpTokenProvider>,
@@ -240,8 +293,9 @@ pub fn run() {
             }
             let sink = Arc::new(TauriSink(app.handle().clone()));
             let hub = MediaHub::default();
-            let deps = media_dependencies(&hub, fake_media_enabled());
+            let (deps, transport) = media_dependencies(&hub, fake_media_enabled());
             app.manage(hub);
+            app.manage(transport);
             // O controlador da sala cria tarefas Tokio: precisa do runtime do Tauri.
             let service =
                 tauri::async_runtime::block_on(async move { RoomService::new(deps, sink) });
@@ -271,6 +325,9 @@ pub fn run() {
             start_screen_share,
             stop_screen_share,
             viewer_credentials,
+            list_cameras,
+            start_camera,
+            stop_camera,
             update::update_state,
             update::install_update,
             update::check_update_now,

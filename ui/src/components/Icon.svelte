@@ -6,6 +6,8 @@
     | 'headphones-off'
     | 'screen'
     | 'screen-off'
+    | 'camera'
+    | 'camera-off'
     | 'sliders'
     | 'leave'
     | 'expand'
@@ -50,6 +52,10 @@
     <rect x="3" y="4" width="18" height="12" rx="2" />
     <path d="M8 20h8M12 16v4" />
     {#if name === 'screen'}<path d="M12 13V7M9 9.5 12 7l3 2.5" />{:else}<path d="M9.5 7.5l5 5M14.5 7.5l-5 5" />{/if}
+  {:else if name === 'camera' || name === 'camera-off'}
+    <rect x="2" y="5" width="14" height="14" rx="3" />
+    <path d="m16 10 6-4v12l-6-4" />
+    {#if name === 'camera-off'}<path d="M3 3l18 18" />{/if}
   {:else if name === 'sliders'}
     <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
     <circle cx="16" cy="6" r="2" />

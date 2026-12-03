@@ -1011,10 +1011,15 @@ test('a transmissão abre no centro da roda e só amplia por ação explícita',
   await expect(tela).not.toHaveClass(/pequena/);
   const dados = tela.getByText(/\d+×\d+ · .*fps.*Mbps/);
   await expect(dados).toBeVisible();
-  const video = (await tela.getByTestId('screen-video').boundingBox())!;
-  const legenda = (await dados.boundingBox())!;
-  expect(legenda.y).toBeGreaterThanOrEqual(video.y + video.height - 1);
-  expect(legenda.x).toBeCloseTo(video.x, 0);
+  // A troca de modo ainda pode recalcular o layout entre dois comandos do Playwright.
+  await expect.poll(() => tela.evaluate((palco) => {
+    const video = palco.querySelector('[data-testid="screen-video"]')?.getBoundingClientRect();
+    const legenda = palco.querySelector('.resolucao')?.getBoundingClientRect();
+    return video && legenda && {
+      abaixo: legenda.top >= video.bottom - 1,
+      alinhada: Math.abs(legenda.left - video.left) < 0.5,
+    };
+  })).toEqual({ abaixo: true, alinhada: true });
   await tela.getByRole('button', { name: 'Voltar à roda', exact: true }).click();
   await expect(tela).toHaveClass(/pequena/);
   await roda.getByRole('button', { name: 'Voltar à home' }).click();
@@ -1043,7 +1048,7 @@ test('ilha de controle tem convite no topo, pode ser movida e deixa o chat acess
   await page.keyboard.press('Escape');
   await expect(audio.getByRole('button', { name: 'Mudo' })).toBeVisible();
   const compartilhar = card.getByRole('button', { name: 'Compartilhar tela' });
-  await expect(compartilhar).toHaveText('Compartilhar');
+  await expect(compartilhar).toHaveText('Compartilhar tela');
   const som = (await audio.getByRole('button', { name: 'Ensurdecer' }).boundingBox())!;
   const compartilhamento = (await compartilhar.boundingBox())!;
   expect(compartilhamento.x).toBeGreaterThan(som.x);
@@ -1053,13 +1058,16 @@ test('ilha de controle tem convite no topo, pode ser movida e deixa o chat acess
   await expect(chat).toBeVisible();
   await expect(card.getByRole('button', { name: /^Abrir chat de texto/ })).toHaveCount(0);
   const alca = card.getByRole('button', { name: 'Mover controles da chamada' });
+  const roda = (await page.getByRole('region', { name: 'Roda de conversa' }).boundingBox())!;
+  const ilha = (await card.boundingBox())!;
+  expect(ilha.x - roda.x).toBeCloseTo(12, 0);
+  expect(roda.y + roda.height - ilha.y - ilha.height).toBeCloseTo(12, 0);
   const inicio = (await alca.boundingBox())!;
   await alca.focus();
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await alca.boundingBox())!.x).toBeGreaterThan(inicio.x);
   const ponto = (await alca.boundingBox())!;
   const chatBox = (await chat.boundingBox())!;
-  const roda = (await page.getByRole('region', { name: 'Roda de conversa' }).boundingBox())!;
   expect(chatBox.y + chatBox.height / 2).toBeCloseTo(roda.y + roda.height / 2, 0);
   await page.mouse.move(ponto.x + ponto.width / 2, ponto.y + ponto.height / 2);
   await page.mouse.down();
