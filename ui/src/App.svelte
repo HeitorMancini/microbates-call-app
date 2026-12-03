@@ -274,11 +274,8 @@
   const cenarioHome = $derived(cenarioVisivel === 'compacta' || cenarioVisivel === 'expandida');
 </script>
 
-<div class="camada-fundo" style:opacity={cenarioHome && !(mostrarCall && !avulsa) ? 0.42 : 1}
-  style:--duracao-interface="{TRANSICAO_INTERFACE.duracao}ms">
-  <FundoAscii escuro={cenarioHome || cenarioVisivel === 'convite'}
-    redimensionando={estadoTransicao.ativa} tamanho={estadoTransicao.tamanho} />
-</div>
+<FundoAscii suave={cenarioHome} escuro={cenarioVisivel === 'convite'}
+  redimensionando={estadoTransicao.ativa} />
 
 <div class="conteudo-tela" class:oculta class:nativa bind:this={camada}>
   {#if store.backend.kind !== 'web' && !naHomeVisivel}
@@ -338,13 +335,6 @@
 </div>
 
 <style>
-  .camada-fundo {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    transition: opacity var(--duracao-interface) ease-in-out;
-  }
-
   .conteudo-tela, .conteudo-home { height: 100%; }
   .controles-soltos { position: relative; z-index: 20; }
 

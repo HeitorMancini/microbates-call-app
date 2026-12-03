@@ -35,6 +35,32 @@ beforeEach(() => {
 });
 
 describe('janela', () => {
+  it('acompanha o deslocamento da janela em pixels CSS mesmo após mudar a escala', async () => {
+    const pararPosicao = vi.fn();
+    const pararEscala = vi.fn();
+    nativo.janela.outerPosition.mockResolvedValue({ x: 100, y: 80 });
+    nativo.janela.onMoved = vi.fn(async () => pararPosicao);
+    nativo.janela.onScaleChanged = vi.fn(async () => pararEscala);
+    const { acompanharMovimento } = await import('./janela');
+    const aoMover = vi.fn();
+    const parar = acompanharMovimento(aoMover);
+
+    await vi.waitFor(() => expect(nativo.janela.outerPosition).toHaveBeenCalledOnce());
+    const mover = nativo.janela.onMoved.mock.calls[0][0];
+    const escala = nativo.janela.onScaleChanged.mock.calls[0][0];
+    escala({ payload: { scaleFactor: 1.25 } });
+    mover({ payload: { x: 75, y: 100 } });
+    expect(aoMover).toHaveBeenLastCalledWith(-20, 16);
+    escala({ payload: { scaleFactor: 2 } });
+    mover({ payload: { x: 81, y: 90 } });
+    expect(aoMover).toHaveBeenLastCalledWith(3, -5);
+    parar?.();
+    expect(pararPosicao).toHaveBeenCalledOnce();
+    expect(pararEscala).toHaveBeenCalledOnce();
+    mover({ payload: { x: 100, y: 100 } });
+    expect(aoMover).toHaveBeenCalledTimes(2);
+  });
+
   it('prepara políticas independentes sem somar latências de IPC', async () => {
     let liberar!: () => void;
     nativo.janela.setMinSize.mockImplementationOnce(() => new Promise<void>(resolve => { liberar = resolve; }));

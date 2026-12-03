@@ -92,13 +92,6 @@
     <span class="marca" role="img" aria-label="μChat"><LogoMicro tamanho={36} /></span>
     <div class="barra-acoes">
       <IndicadorAtualizacao {store} />
-      <button type="button" class="modo-interface" role="switch" aria-label="Interface expandida"
-        aria-checked={modoVisivel === 'expandida'}
-        title={modoVisivel === 'expandida' ? 'Usar interface compacta' : 'Usar interface expandida'}
-        onclick={() => preferencias.setModo(preferencias.modo === 'expandida' ? 'compacta' : 'expandida')}>
-        <span class="modo-legenda" aria-hidden="true">{modoVisivel === 'expandida' ? 'Expandida' : 'Compacta'}</span>
-        <span class="trilho-modo" aria-hidden="true"><span class="indicador-modo"></span></span>
-      </button>
     </div>
   </header>
 
@@ -215,17 +208,10 @@
   .home { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; }
   .home-conteudo { flex: 1; min-height: 0; display: flex; flex-direction: column; transition: opacity 220ms ease; }
   .home-conteudo.recolhido { opacity: 0; }
-  .call-integrada { position: absolute; inset: 56px 0 0; z-index: 2; background: rgb(11 11 13 / 0.23); }
+  .call-integrada { position: absolute; inset: 56px 0 0; z-index: 2; }
   .barra { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 calc(20px + var(--espaco-controles)) 0 28px; border-bottom: 1px solid #ffffff0e; }
   .marca { display: flex; align-items: center; gap: 1px; color: var(--color-nevoa); font-size: 15px; font-weight: 700; }
   .barra-acoes { display: flex; align-items: center; gap: 8px; }
-  .modo-interface { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; color: var(--color-nevoa); font-size: 12px; }
-  .trilho-modo { position: relative; display: block; width: 36px; height: 22px; border: 1px solid var(--color-nevoa); border-radius: 11px; background: var(--color-placa); transition: background-color 180ms ease, border-color 180ms ease; }
-  .indicador-modo { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--color-giz); transition: transform 180ms var(--ease-saida), background-color 180ms ease; }
-  .modo-interface[aria-checked='true'] .trilho-modo { background: var(--color-valvula); border-color: var(--color-valvula-legivel); }
-  .modo-interface[aria-checked='true'] .indicador-modo { transform: translateX(14px); background: var(--color-valvula-texto); }
-  .modo-interface:hover .trilho-modo { outline: 1px solid var(--color-valvula-legivel); outline-offset: 3px; }
-  @container (max-width: 600px) { .modo-legenda { display: none; } }
   .corpo { flex: 1; min-height: 0; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
   .lateral { min-height: 0; min-width: 0; padding: 28px 28px 20px; border-right: 1px solid #ffffff0e; }
   .principal { min-width: 0; min-height: 0; overflow-y: auto; padding: 36px; }
