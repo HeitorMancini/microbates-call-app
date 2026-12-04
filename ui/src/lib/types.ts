@@ -238,7 +238,7 @@ export interface Backend {
   checkForUpdate(): Promise<boolean>;
   getAppVersion(): Promise<string>;
   /** Abre o canal de vídeo (decodificado pela WebView, com aceleração de hardware). */
-  openVideo(): Promise<VideoSession>;
+  openVideo(signal?: AbortSignal): Promise<VideoSession>;
   watchCameras?(listener: CameraListener): Unlisten;
   camera?: {
     list(): Promise<Device[]>;

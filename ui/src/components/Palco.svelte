@@ -13,6 +13,7 @@
   let {
     participants,
     backend,
+    chamadaVideo,
     volumeOf,
     onvolume,
     auth,
@@ -25,6 +26,8 @@
     cameras?: CameraTracks;
     participants: Participant[];
     backend: Backend;
+    /** null enquanto a call não aceita vídeo; omitido em palcos sem ciclo de conexão. */
+    chamadaVideo?: string | null;
     volumeOf?: (id: string) => number;
     onvolume?: (id: string, percent: number) => void;
     modo?: Modo;
@@ -59,7 +62,7 @@
     return anteriorOrdem;
   });
 
-  const compartilhando = $derived(participants.filter((p) => p.sharingScreen));
+  const compartilhando = $derived(chamadaVideo === null ? [] : participants.filter((p) => p.sharingScreen));
   const temTela = $derived(compartilhando.length > 0);
 
   let assistindo = $state<string | null>(null);
@@ -178,7 +181,9 @@
       style="left: {layout.tela.x}px; top: {layout.tela.y}px; width: {layout.tela.w}px; height: {layout.tela.h}px"
       onclick={aoClicarNaTela}
     >
-      <ScreenViewer {backend} {sharer} {pequena} onalternar={() => (modo = pequena ? 'palco' : 'roda')} />
+      {#key chamadaVideo}
+        <ScreenViewer {backend} {sharer} {pequena} onalternar={() => (modo = pequena ? 'palco' : 'roda')} />
+      {/key}
     </div>
   {/if}
 </div>

@@ -110,21 +110,27 @@ export function createDesktopVideo(credentials: () => Promise<ViewerCredentials>
         refresh(viewer);
       } else if (current === viewer) {
         current = undefined;
-        closing = viewer.room.disconnect().catch(() => {});
+        const disconnect = viewer.room.disconnect().catch(() => {});
+        closing = Promise.all([closing, disconnect]).then(() => {});
       }
     };
     return { ...viewer, release };
   }
 
   return {
-    async openVideo(): Promise<VideoSession> {
+    async openVideo(signal?: AbortSignal): Promise<VideoSession> {
+      signal?.throwIfAborted();
       const { room, ready, release } = acquire('screens');
+      signal?.addEventListener('abort', release, { once: true });
       try {
         await ready;
+        signal?.throwIfAborted();
         return { ...videoSessionFromRoom(room, false), close: release };
       } catch (error) {
         release();
         throw error;
+      } finally {
+        signal?.removeEventListener('abort', release);
       }
     },
     watchCameras(listener: CameraListener) {
@@ -229,7 +235,8 @@ export function videoSessionFromRoom(room: Room, ownsRoom: boolean): VideoSessio
       room.on(RoomEvent.TrackUnpublished, bind);
       room.on(RoomEvent.ParticipantConnected, bind);
       room.on(RoomEvent.ParticipantDisconnected, bind);
-      room.on(RoomEvent.Reconnecting, () => emit({ status: 'connecting', message: 'Reconectando ao vídeo…' }));
+      const reconnecting = () => emit({ status: 'connecting', message: 'Reconectando ao vídeo…' });
+      room.on(RoomEvent.Reconnecting, reconnecting);
       bind();
       emit(track ? { status: 'connecting' } : { status: 'waiting' });
       const timer = setInterval(() => void poll().catch(() => {}), STATS_INTERVAL_MS);
@@ -242,6 +249,7 @@ export function videoSessionFromRoom(room: Room, ownsRoom: boolean): VideoSessio
         room.off(RoomEvent.TrackUnpublished, bind);
         room.off(RoomEvent.ParticipantConnected, bind);
         room.off(RoomEvent.ParticipantDisconnected, bind);
+        room.off(RoomEvent.Reconnecting, reconnecting);
         detach();
       };
     },
