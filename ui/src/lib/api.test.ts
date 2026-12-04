@@ -86,6 +86,25 @@ describe('backend Tauri segue o CONTRACT.md', () => {
     await expect(createTauriBackend().openVideo()).rejects.toMatch(/nenhuma sala/);
     expect(invoke).toHaveBeenCalledWith('viewer_credentials');
   });
+
+  it('não reaproveita uma solicitação de vídeo cancelada na chamada anterior', async () => {
+    const anterior = Promise.withResolvers<never>();
+    invoke.mockReturnValueOnce(anterior.promise).mockRejectedValueOnce('resposta da chamada atual');
+    const backend = createTauriBackend();
+    const abertura = new AbortController();
+    const videoAnterior = backend.openVideo(abertura.signal);
+    const falhaAnterior = expect(videoAnterior).rejects.toBe('resposta da chamada anterior');
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+
+    abertura.abort();
+    try {
+      await expect(backend.openVideo()).rejects.toBe('resposta da chamada atual');
+      expect(invoke).toHaveBeenCalledTimes(2);
+    } finally {
+      anterior.reject('resposta da chamada anterior');
+      await falhaAnterior;
+    }
+  });
 });
 
 describe('errorMessage', () => {

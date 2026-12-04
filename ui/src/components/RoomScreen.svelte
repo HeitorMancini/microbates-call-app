@@ -50,10 +50,14 @@
   let chatAberto = $state(false);
   let botaoChat: HTMLButtonElement | undefined = $state();
   let cameras = $state.raw<CameraTracks>({});
+  const chamadaVideo = $derived(
+    store.status === 'connected' && !store.busy && !store.trocando && !store.falhaTroca
+      ? (store.call?.id ?? null)
+      : null,
+  );
 
   $effect(() => {
-    const callId = store.call?.id;
-    if (!callId || store.status !== 'connected' || store.busy || store.trocando) return;
+    if (!chamadaVideo) return;
     const show = (tracks: CameraTracks) => (cameras = tracks);
     const stop = store.backend.watchCameras?.(show);
     return () => {
@@ -131,7 +135,7 @@
 
 <div class="sala" class:embutida>
   <main class="area-palco" aria-label="Sala {store.roomName}">
-    <Palco participants={store.participants} backend={store.backend} {cameras} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
+    <Palco participants={store.participants} backend={store.backend} {chamadaVideo} {cameras} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
   </main>
 
   {#if !embutida}

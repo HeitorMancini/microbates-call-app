@@ -38,20 +38,21 @@
   }
 
   $effect(() => {
-    let disposed = false;
+    const abertura = new AbortController();
     let opened: VideoSession | null = null;
     backend
-      .openVideo()
+      .openVideo(abertura.signal)
       .then((s) => {
-        if (disposed) s.close();
+        if (abertura.signal.aborted) s.close();
         else session = opened = s;
       })
       .catch((e: unknown) => {
+        if (abertura.signal.aborted) return;
         status = 'error';
         message = typeof e === 'string' ? e : e instanceof Error ? e.message : 'Não foi possível abrir o vídeo.';
       });
     return () => {
-      disposed = true;
+      abertura.abort();
       session = null;
       opened?.close();
     };
@@ -65,11 +66,17 @@
     message = '';
     stats = null;
     proporcao = 16 / 9;
-    return session.watch(id, video, (u) => {
+    let observando = true;
+    const parar = session.watch(id, video, (u) => {
+      if (!observando) return;
       status = u.status;
       message = u.message ?? '';
       if (u.stats) stats = u.stats;
     });
+    return () => {
+      observando = false;
+      parar();
+    };
   });
 
   onDestroy(() => {

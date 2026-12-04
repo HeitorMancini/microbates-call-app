@@ -1,10 +1,10 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createMockBackend } from '../lib/mock';
 import { RodaStore } from '../lib/rodas.svelte';
 import { RoomStore } from '../lib/room.svelte';
-import type { Call, Roda } from '../lib/types';
+import type { Call, Roda, VideoSession } from '../lib/types';
 import { criarAuth, criarChat, jsonRes } from '../test/fabrica';
 import RoomScreen from './RoomScreen.svelte';
 
@@ -125,6 +125,47 @@ describe('RoomScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Trocar chamada: Call 1' }));
     await user.click(screen.getByRole('menuitemradio', { name: 'Call 2' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Call 2' })).toBeInTheDocument();
+  });
+
+  it('fecha a tela ao trocar de chamada e só reabre depois que o retorno termina', async () => {
+    const { store } = await setup();
+    const compartilhando = {
+      ...store.participants[1],
+      sharingScreen: true,
+    };
+    const close = vi.fn();
+    const watch = vi.fn<VideoSession['watch']>().mockReturnValue(() => {});
+    const abrir = vi.spyOn(store.backend, 'openVideo').mockResolvedValue({ close, watch });
+    store.participants = [compartilhando];
+    await waitFor(() => expect(watch).toHaveBeenCalledTimes(1));
+    const sinalAnterior = abrir.mock.calls[0][0];
+
+    expect(await store.trocarCall(call2)).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    expect(sinalAnterior?.aborted).toBe(true);
+
+    const entrada = Promise.withResolvers<void>();
+    const joinRoom = store.backend.joinRoom.bind(store.backend);
+    vi.spyOn(store.backend, 'joinRoom').mockImplementation(async (params) => {
+      await joinRoom(params);
+      store.participants = [compartilhando];
+      await entrada.promise;
+    });
+    const retorno = store.trocarCall(call1);
+    try {
+      await waitFor(() => {
+        expect(store.status).toBe('connected');
+        expect(store.call?.id).toBe(call1.id);
+        expect(store.participants).toEqual([compartilhando]);
+      });
+      expect(abrir).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('screen-video')).toBeNull();
+    } finally {
+      entrada.resolve();
+      await retorno;
+    }
+    await waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
+    expect(abrir.mock.calls[1][0]?.aborted).toBe(false);
   });
 
   it('chat_button_is_enabled_and_toggles_panel', async () => {
