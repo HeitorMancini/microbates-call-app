@@ -168,6 +168,21 @@ describe('Blob', () => {
     expect(atualizar.mock.calls[0][1]).toHaveLength(4);
   });
 
+  it('usa o brilho de fala mesmo com movimento reduzido', async () => {
+    const preferencia = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+    onTestFinished(() => { preferencia.mockRestore(); });
+    const { montarBrilho } = await import('../lib/brilho');
+    const { container } = render(Blob, {
+      participant: p({ name: 'Ana', speaking: true }),
+      pequeno: false,
+      assistindo: false,
+      nivel,
+    });
+
+    await vi.waitFor(() => expect(montarBrilho).toHaveBeenCalledWith(container.querySelector('.brilho'), { nivel }));
+    expect(container.querySelector('.brilho.estatico')).toBeNull();
+  });
+
   it('desmontar com o import do brilho pendente não monta o brilho depois', async () => {
     const { montarBrilho } = await import('../lib/brilho');
     const result = render(Blob, {
