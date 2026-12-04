@@ -1004,6 +1004,12 @@ test('a transmissão abre no centro da roda e só amplia por ação explícita',
   const roda = page.getByRole('region', { name: 'Roda de conversa' });
   const tela = roda.getByTestId('palco-tela');
   await expect(tela).toHaveClass(/pequena/);
+  await tela.getByTestId('screen-video').click({ button: 'right' });
+  const volume = tela.getByRole('group', { name: 'Volume da transmissão' });
+  await expect(volume.getByRole('slider')).toBeVisible();
+  await expect(tela).toHaveClass(/pequena/);
+  await page.keyboard.press('Escape');
+  await expect(volume).toHaveCount(0);
   await expect(roda.getByRole('list', { name: /^Pessoas na sala/ })).toBeVisible();
   const ampliar = tela.getByRole('button', { name: 'Ampliar tela' });
   await ampliar.focus();
@@ -1024,6 +1030,14 @@ test('a transmissão abre no centro da roda e só amplia por ação explícita',
   await expect(tela).toHaveClass(/pequena/);
   await roda.getByRole('button', { name: 'Voltar à home' }).click();
   await page.getByRole('button', { name: 'Voltar', exact: true }).click();
+  await expect(tela).toHaveClass(/pequena/);
+  await tela.getByRole('button', { name: 'Parar de assistir' }).click();
+  await expect(tela).toHaveCount(0);
+  await roda.getByRole('button', { name: 'Voltar à home' }).click();
+  await page.getByRole('button', { name: 'Voltar', exact: true }).click();
+  await expect(roda).toBeVisible();
+  await expect(tela).toHaveCount(0);
+  await roda.getByRole('button', { name: /AO VIVO — assistir a tela de/ }).click();
   await expect(tela).toHaveClass(/pequena/);
 });
 

@@ -171,4 +171,41 @@ describe('Palco', () => {
     await userEvent.pointer({ keys: '[MouseLeft]', target: document.querySelector('.escuro')! });
     await vi.waitFor(() => expect(screen.queryByRole('group', { name: /Volume de Bia/ })).toBeNull());
   });
+
+  it('ajusta a transmissão pelo avatar ou pelo vídeo e silencia ao parar de assistir', async () => {
+    const user = userEvent.setup();
+    const selectScreenAudio = vi.fn(async () => {});
+    const onScreenVolume = vi.fn();
+    const participants = [p({ name: 'Bia', sharingScreen: true }), p({ name: 'Caio', sharingScreen: true })];
+    const { rerender } = render(Palco, {
+      participants,
+      backend: { ...backend, selectScreenAudio },
+      onvolume: vi.fn(),
+      screenVolumeOf: () => 65,
+      onScreenVolume,
+    });
+    expect(selectScreenAudio).toHaveBeenLastCalledWith('Bia');
+    await user.pointer({ keys: '[MouseRight]', target: screen.getAllByTestId('participante')[0] });
+    const avatar = screen.getByRole('group', { name: 'Volume de Bia' });
+    expect(within(avatar).getByRole('slider', { name: /voz de Bia/ })).toBeVisible();
+    expect(within(avatar).getByRole('slider', { name: /transmissão de Bia/ })).toHaveValue('65');
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'AO VIVO — assistir a tela de Caio' }));
+    expect(selectScreenAudio).toHaveBeenLastCalledWith('Caio');
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('screen-video') });
+    const ajuste = screen.getByRole('group', { name: 'Volume da transmissão' });
+    expect(within(ajuste).getByRole('slider', { name: /transmissão de Caio/ })).toHaveValue('65');
+    await user.click(within(ajuste).getByRole('button', { name: 'Restaurar 100%' }));
+    expect(onScreenVolume).toHaveBeenCalledWith('Caio', 100);
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'Parar de assistir' }));
+    expect(selectScreenAudio).toHaveBeenLastCalledWith(null);
+    await rerender({ participants: [...participants] });
+    expect(screen.queryByTestId('screen-video')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'AO VIVO — assistir a tela de Bia' }));
+    expect(selectScreenAudio).toHaveBeenLastCalledWith('Bia');
+    expect(screen.getByRole('heading', { name: 'Tela de Bia' })).toBeVisible();
+  });
 });

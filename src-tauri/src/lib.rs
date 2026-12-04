@@ -174,6 +174,16 @@ fn set_participant_volume(hub: State<'_, MediaHub>, id: String, percent: u32) {
 }
 
 #[tauri::command]
+fn set_screen_volume(hub: State<'_, MediaHub>, id: String, percent: u32) {
+    hub.set_screen_volume(&id, percent);
+}
+
+#[tauri::command]
+fn select_screen_audio(hub: State<'_, MediaHub>, window: tauri::WebviewWindow, id: Option<String>) {
+    hub.select_screen_audio(window.label(), id.as_deref());
+}
+
+#[tauri::command]
 async fn list_screen_sources(svc: State<'_, RoomService>) -> Result<Vec<ScreenSource>, RoomError> {
     svc.list_screen_sources().await
 }
@@ -324,6 +334,8 @@ pub fn run() {
             set_mic_sensitivity,
             mic_level,
             set_participant_volume,
+            set_screen_volume,
+            select_screen_audio,
             list_screen_sources,
             start_screen_share,
             stop_screen_share,

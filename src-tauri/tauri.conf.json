@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "microchat",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "identifier": "com.sheeshcord.app",
   "build": {
     "devUrl": "http://localhost:5173",

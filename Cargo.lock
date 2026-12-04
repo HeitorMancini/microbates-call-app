@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "chat-store"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "core"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "async-trait",
  "serde",
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "integration-tests"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "futures-util",
  "jsonwebtoken 11.1.0",
@@ -3470,7 +3470,7 @@ dependencies = [
 
 [[package]]
 name = "load-test"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "clap 4.6.7",
@@ -3562,7 +3562,7 @@ dependencies = [
 
 [[package]]
 name = "media"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "async-trait",
  "core",
@@ -5664,7 +5664,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "async-trait",
  "axum",
@@ -5752,7 +5752,7 @@ dependencies = [
 
 [[package]]
 name = "sheeshcord-app"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "core",
  "media",

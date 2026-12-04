@@ -105,16 +105,19 @@ struct SourceBuffer {
     primed: bool,
 }
 
-fn owner_gain(gains: &HashMap<String, u32>, id: &str) -> u32 {
-    let owner = id.strip_suffix(SCREEN_AUDIO_SUFFIX).unwrap_or(id);
-    gains.get(owner).copied().unwrap_or(100)
-}
-
 #[derive(Default)]
 struct Mixer {
     sources: HashMap<String, SourceBuffer>,
     /// Volume (percent) chosen by the local user per participant; absent means 100.
     gains: HashMap<String, u32>,
+    screen_audio: Option<(String, String)>,
+}
+
+fn source_gain(gains: &HashMap<String, u32>, screen_audio: Option<&str>, id: &str) -> u32 {
+    if id.ends_with(SCREEN_AUDIO_SUFFIX) && screen_audio != Some(id) {
+        return 0;
+    }
+    gains.get(id).copied().unwrap_or(100)
 }
 
 impl Mixer {
@@ -123,10 +126,13 @@ impl Mixer {
             .insert(id.to_owned(), percent.min(MAX_VOLUME_PERCENT));
     }
 
-    /// Gain of the person owning mixer key `id` (their screen audio follows their voice).
     #[cfg(test)]
     fn gain(&self, id: &str) -> u32 {
-        owner_gain(&self.gains, id)
+        source_gain(
+            &self.gains,
+            self.screen_audio.as_ref().map(|(_, key)| key.as_str()),
+            id,
+        )
     }
 
     fn push(&mut self, id: &str, samples: &[i16]) {
@@ -139,6 +145,7 @@ impl Mixer {
     fn mix(&mut self, out: &mut [i16]) {
         out.fill(0);
         let gains = &self.gains;
+        let screen_audio = self.screen_audio.as_ref().map(|(_, key)| key.as_str());
         for (id, buf) in &mut self.sources {
             if !buf.primed {
                 if buf.samples.len() < PRIME_SAMPLES {
@@ -146,7 +153,7 @@ impl Mixer {
                 }
                 buf.primed = true;
             }
-            let gain = owner_gain(gains, id);
+            let gain = source_gain(gains, screen_audio, id);
             let n = out.len().min(buf.samples.len());
             let mut chunk: Vec<i16> = buf.samples.drain(..n).collect();
             apply_gain(&mut chunk, gain);
@@ -437,10 +444,28 @@ impl MediaHub {
         lock(&self.inner.mixer).push(participant_id, samples);
     }
 
-    /// Sets how loud `participant_id` (voice and screen audio) is for the local user, in
+    /// Sets how loud `participant_id`'s voice is for the local user, in
     /// percent (clamped to `0..=MAX_VOLUME_PERCENT`). Kept until the app restarts.
     pub fn set_participant_volume(&self, participant_id: &str, percent: u32) {
         lock(&self.inner.mixer).set_gain(participant_id, percent);
+    }
+
+    pub fn set_screen_volume(&self, participant_id: &str, percent: u32) {
+        lock(&self.inner.mixer).set_gain(&screen_audio_key(participant_id), percent);
+    }
+
+    pub fn select_screen_audio(&self, window: &str, participant_id: Option<&str>) {
+        let mut mixer = lock(&self.inner.mixer);
+        if let Some(id) = participant_id {
+            mixer.screen_audio = Some((window.to_owned(), screen_audio_key(id)));
+        } else if mixer
+            .screen_audio
+            .as_ref()
+            .is_some_and(|(owner, _)| owner == window)
+        {
+            // A janela anterior pode fechar depois que a nova assumiu a call.
+            mixer.screen_audio = None;
+        }
     }
 
     pub fn remove_remote(&self, participant_id: &str) {
@@ -532,28 +557,32 @@ mod tests {
     }
 
     #[test]
-    fn participant_volume_scales_voice_and_screen_audio_and_survives_rejoin() {
-        let mut mixer = Mixer::default();
-        mixer.set_gain("a", 50);
-        mixer.set_gain("b", 500);
-        assert_eq!(mixer.gain("b"), MAX_VOLUME_PERCENT);
-        assert_eq!(mixer.gain("nobody"), 100);
-        for id in ["a", "a#screen", "b"] {
-            mixer.push(id, &vec![1000; PRIME_SAMPLES]);
+    fn mixes_all_voices_and_only_the_selected_screen_at_independent_gains() {
+        let hub = MediaHub::default();
+        hub.set_participant_volume("a", 50);
+        hub.set_participant_volume("b", 500);
+        hub.set_screen_volume("a", 25);
+        for id in ["a", "a#screen", "b", "b#screen"] {
+            hub.push_remote_audio(id, &vec![1000; PRIME_SAMPLES]);
         }
         let mut out = vec![0i16; SAMPLES_PER_10MS];
-        mixer.mix(&mut out);
-        // 500 (a) + 500 (a#screen) + 2000 (b)
-        assert_eq!(out[0], 3000);
-
-        mixer.sources.clear();
-        assert_eq!(
-            mixer.gain("a"),
-            50,
-            "gain outlives the participant's buffers"
-        );
-        mixer.set_gain("a", 100);
-        assert_eq!(mixer.gain("a"), 100);
+        hub.mix_playback(&mut out);
+        assert_eq!(out[0], 2500, "voices only by default");
+        hub.select_screen_audio("main", Some("a"));
+        hub.mix_playback(&mut out);
+        assert_eq!(out[0], 2750, "add a's screen at its own volume");
+        hub.select_screen_audio("call", Some("b"));
+        hub.select_screen_audio("main", None);
+        let mixer = lock(&hub.inner.mixer);
+        assert_eq!(mixer.gain("a#screen"), 0);
+        assert_eq!(mixer.gain("b#screen"), 100);
+        assert_eq!(mixer.gain("b"), MAX_VOLUME_PERCENT);
+        drop(mixer);
+        hub.select_screen_audio("call", None);
+        assert_eq!(lock(&hub.inner.mixer).gain("b#screen"), 0);
+        hub.clear_remotes();
+        hub.select_screen_audio("main", Some("a"));
+        assert_eq!(lock(&hub.inner.mixer).gain("a#screen"), 25);
     }
 
     #[test]

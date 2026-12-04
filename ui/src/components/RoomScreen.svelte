@@ -88,6 +88,13 @@
   const avatarKeyOf = (id: string) => (rodaId ? rodas.members[rodaId]?.find((m) => m.userId === id)?.avatarKey : null);
   const volumeOf = (id: string) => store.volumeOf(id);
   const onvolume = (id: string, percent: number) => void store.setParticipantVolume(id, percent);
+  const screenVolumeOf = (id: string) => store.screenVolumeOf(id);
+  const onScreenVolume = (id: string, percent: number) => void store.setScreenVolume(id, percent);
+  const onPausarTela = (paused: boolean) => {
+    if (chamadaVideo) void store.setScreenViewerPaused(chamadaVideo, paused).catch((error: unknown) => {
+      console.warn('Não foi possível alterar a visualização da transmissão:', error);
+    });
+  };
 
   const onescolherCall = (call: Call) => {
     if (call.id !== store.call?.id) void store.trocarCall(call);
@@ -135,7 +142,9 @@
 
 <div class="sala" class:embutida>
   <main class="area-palco" aria-label="Sala {store.roomName}">
-    <Palco participants={store.participants} backend={store.backend} {chamadaVideo} {cameras} {volumeOf} {onvolume} {auth} {avatarKeyOf} />
+    <Palco participants={store.participants} backend={store.backend} {chamadaVideo} {cameras}
+      {volumeOf} {onvolume} {screenVolumeOf} {onScreenVolume} pausaTela={store.screenViewerPaused}
+      {onPausarTela} {auth} {avatarKeyOf} />
   </main>
 
   {#if !embutida}

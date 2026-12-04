@@ -52,7 +52,7 @@ vi.mock('livekit-client', () => {
       Reconnected: 'reconnected',
       Disconnected: 'disconnected',
     },
-    Track: { Source: { ScreenShare: 'screen_share' } },
+    Track: { Source: { ScreenShare: 'screen_share', ScreenShareAudio: 'screen_share_audio' } },
   };
 });
 
@@ -131,10 +131,36 @@ describe('WebBackend', () => {
     const bia = new FakeParticipant('bia');
     room().remoteParticipants.set('bia', bia);
     await backend.setParticipantVolume('bia', 150);
-    expect(bia.setVolume).toHaveBeenLastCalledWith(1.5);
+    expect(bia.setVolume).toHaveBeenCalledWith(1.5);
     await backend.setDeafened(true);
-    expect(bia.setVolume).toHaveBeenLastCalledWith(0);
+    expect(bia.setVolume).toHaveBeenNthCalledWith(bia.setVolume.mock.calls.length - 1, 0);
     await backend.setDeafened(false);
-    expect(bia.setVolume).toHaveBeenLastCalledWith(1.5);
+    expect(bia.setVolume).toHaveBeenNthCalledWith(bia.setVolume.mock.calls.length - 1, 1.5);
+  });
+
+  it('ouve somente a tela selecionada, com volume independente da voz', async () => {
+    const backend = createWebBackend(fetchMock as unknown as typeof fetch);
+    await backend.joinRoom(params);
+    const bia = new FakeParticipant('bia');
+    const caio = new FakeParticipant('caio');
+    room().remoteParticipants.set('bia', bia);
+    room().remoteParticipants.set('caio', caio);
+    room().emit('participantConnected', bia);
+    room().emit('participantConnected', caio);
+    expect(caio.setVolume).toHaveBeenLastCalledWith(0, 'screen_share_audio');
+    await backend.setParticipantVolume('bia', 150);
+    await backend.setScreenVolume('bia', 25);
+    await backend.selectScreenAudio('bia');
+    expect(bia.setVolume).toHaveBeenLastCalledWith(0.25, 'screen_share_audio');
+    await backend.setDeafened(true);
+    expect(bia.setVolume).toHaveBeenLastCalledWith(0, 'screen_share_audio');
+    await backend.setDeafened(false);
+    expect(bia.setVolume).toHaveBeenCalledWith(1.5);
+    expect(bia.setVolume).toHaveBeenLastCalledWith(0.25, 'screen_share_audio');
+    await backend.selectScreenAudio('caio');
+    expect(bia.setVolume).toHaveBeenLastCalledWith(0, 'screen_share_audio');
+    expect(caio.setVolume).toHaveBeenLastCalledWith(1, 'screen_share_audio');
+    await backend.selectScreenAudio(null);
+    expect(caio.setVolume).toHaveBeenLastCalledWith(0, 'screen_share_audio');
   });
 });

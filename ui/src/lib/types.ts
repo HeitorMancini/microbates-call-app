@@ -226,6 +226,8 @@ export interface Backend {
   getMicLevel(): Promise<number>;
   /** Volume local de uma pessoa (voz e áudio de tela) em % (0–200). */
   setParticipantVolume(id: string, percent: number): Promise<void>;
+  setScreenVolume(id: string, percent: number): Promise<void>;
+  selectScreenAudio(id: string | null): Promise<void>;
   listScreenSources(): Promise<ScreenSource[]>;
   startScreenShare(sourceId: string, preset: ScreenPreset, withAudio: boolean): Promise<void>;
   stopScreenShare(): Promise<void>;

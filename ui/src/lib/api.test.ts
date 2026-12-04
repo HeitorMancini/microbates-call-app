@@ -46,6 +46,9 @@ describe('backend Tauri segue o CONTRACT.md', () => {
     await b.setNoiseSuppression(false);
     await b.setMicSensitivity(40);
     await b.setParticipantVolume('ana', 60);
+    await b.setScreenVolume('ana', 30);
+    await b.selectScreenAudio('ana');
+    await b.selectScreenAudio(null);
     await b.startScreenShare('monitor:0',     '1080p60', true);
     await b.stopScreenShare();
     expect(invoke.mock.calls).toEqual([
@@ -58,6 +61,9 @@ describe('backend Tauri segue o CONTRACT.md', () => {
       ['set_noise_suppression', { enabled: false }],
       ['set_mic_sensitivity', { percent: 40 }],
       ['set_participant_volume', { id: 'ana', percent: 60 }],
+      ['set_screen_volume', { id: 'ana', percent: 30 }],
+      ['select_screen_audio', { id: 'ana' }],
+      ['select_screen_audio', { id: null }],
       ['start_screen_share', { sourceId: 'monitor:0', preset: '1080p60', withAudio: true }],
       ['stop_screen_share'],
     ]);

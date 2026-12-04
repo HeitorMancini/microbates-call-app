@@ -261,6 +261,8 @@ export function createMockBackend(options: MockOptions = {}): Backend & { readon
       return -32 + 18 * Math.sin(Date.now() / 600);
     },
     async setParticipantVolume() {},
+    async setScreenVolume() {},
+    async selectScreenAudio() {},
 
     async listScreenSources() {
       return structuredClone(SOURCES);

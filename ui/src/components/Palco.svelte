@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { AuthStore } from '../lib/auth.svelte';
   import type { CameraTracks } from '../lib/camera';
   import { TAMANHO_SALA } from '../lib/janela';
@@ -16,6 +16,10 @@
     chamadaVideo,
     volumeOf,
     onvolume,
+    screenVolumeOf,
+    onScreenVolume,
+    pausaTela,
+    onPausarTela,
     auth,
     avatarKeyOf,
     cameras,
@@ -30,6 +34,10 @@
     chamadaVideo?: string | null;
     volumeOf?: (id: string) => number;
     onvolume?: (id: string, percent: number) => void;
+    screenVolumeOf?: (id: string) => number;
+    onScreenVolume?: (id: string, percent: number) => void;
+    pausaTela?: boolean;
+    onPausarTela?: (paused: boolean) => void;
     modo?: Modo;
   } = $props();
 
@@ -63,14 +71,14 @@
   });
 
   const compartilhando = $derived(chamadaVideo === null ? [] : participants.filter((p) => p.sharingScreen));
-  const temTela = $derived(compartilhando.length > 0);
-
   let assistindo = $state<string | null>(null);
+  let pausaLocal = $state(false);
+  const pausado = $derived(pausaTela ?? pausaLocal);
   // A tela começa no meio da roda; o palco maior só entra por ação explícita.
   $effect(() => {
     const lista = compartilhando;
     const atual = untrack(() => assistindo);
-    if (lista.length === 0) {
+    if (pausado || lista.length === 0) {
       modo = 'roda';
       if (atual !== null) assistindo = null;
     } else if (!atual || !lista.some((p) => p.id === atual)) {
@@ -79,12 +87,36 @@
   });
 
   const pequena = $derived(modo === 'roda');
-  const layout = $derived(posicoes(ordem, { modo, temTela, largura, altura }));
   // Cai para o próximo que ainda compartilha em vez de passar por `null`
   // enquanto o efeito acima ainda não escolheu `assistindo`: sem isso o
   // ScreenViewer desmontava e remontava por um instante (vídeo reabria) toda
   // vez que a pessoa assistida parava de compartilhar.
-  const sharer = $derived(compartilhando.find((p) => p.id === assistindo) ?? compartilhando[0] ?? null);
+  const sharer = $derived(pausado ? null : compartilhando.find((p) => p.id === assistindo) ?? compartilhando[0] ?? null);
+  const layout = $derived(posicoes(ordem, { modo, temTela: sharer !== null, largura, altura }));
+  const audioDaTela = $derived(sharer && !sharer.isLocal ? sharer.id : null);
+
+  $effect(() => {
+    void backend.selectScreenAudio(audioDaTela).catch((error: unknown) => {
+      console.warn('Não foi possível selecionar o áudio da transmissão:', error);
+    });
+  });
+
+  onDestroy(() => { void backend.selectScreenAudio(null).catch(() => {}); });
+
+  function assistir(id: string) {
+    if (onPausarTela) onPausarTela(false);
+    else pausaLocal = false;
+    assistindo = id;
+    fecharAjuste();
+  }
+
+  function pararDeAssistir() {
+    if (onPausarTela) onPausarTela(true);
+    else pausaLocal = true;
+    assistindo = null;
+    modo = 'roda';
+    fecharAjuste();
+  }
 
   // Um envelope de voz compartilhado por todos os blobs do palco.
   const envelope = criarEnvelope();
@@ -105,29 +137,42 @@
   }
 
   function aoClicarNaTela(e: MouseEvent) {
-    if (pequena && !(e.target as Element).closest('button')) modo = 'palco';
+    if (!e.defaultPrevented && pequena && !ajustandoTela && !(e.target as Element).closest('button, input, label')) modo = 'palco';
   }
 
 
   // Ajuste de volume: o blob escolhido vai para o centro, o resto escurece.
   let ajustando = $state<string | null>(null);
+  let ajusteTela = $state<string | null>(null);
+  const ajustandoTela = $derived(sharer !== null && sharer.id === ajusteTela);
+  $effect(() => {
+    if (ajusteTela && !ajustandoTela) ajusteTela = null;
+  });
   const alvoAjuste = $derived(participants.find((p) => p.id === ajustando) ?? null);
 
   function abrirAjuste(id: string) {
+    ajusteTela = null;
     ajustando = id;
   }
 
   function fecharAjuste() {
     ajustando = null;
+    ajusteTela = null;
   }
 
   function aoTeclar(e: KeyboardEvent) {
-    if (ajustando && e.key === 'Escape') {
+    if ((alvoAjuste || ajustandoTela) && e.key === 'Escape') {
       e.preventDefault();
       fecharAjuste();
     }
   }
 </script>
+
+{#snippet volumeDaTela(id: string, nome: string)}
+  <label for="volume-tela-{id}">Volume da transmissão de {nome}: {screenVolumeOf?.(id) ?? 100}%</label>
+  <Slider id="volume-tela-{id}" grande value={screenVolumeOf?.(id) ?? 100}
+    oninput={(percent) => onScreenVolume?.(id, percent)} />
+{/snippet}
 
 <!-- Em captura, para o Esc do ajuste marcar o evento antes do handler do RoomScreen (que fecha o chat). -->
 <svelte:window onkeydowncapture={aoTeclar} />
@@ -144,8 +189,8 @@
             {participant}
             camera={cameras && Object.hasOwn(cameras, id) ? cameras[id] : undefined}
             pequeno={id === ajustando ? false : (layout.blobs.get(id)?.pequeno ?? false)}
-            assistindo={id === assistindo}
-            onassistir={() => (assistindo = id)}
+            assistindo={id === sharer?.id}
+            onassistir={() => assistir(id)}
             {nivel}
             oncontexto={onvolume ? () => abrirAjuste(id) : undefined}
             {auth}
@@ -161,7 +206,7 @@
     <!-- Fixo e acima de tudo (barra, controles): clicar na área escurecida sai do ajuste. -->
     <div class="escuro" role="presentation" onpointerdown={fecharAjuste}></div>
     <div class="ajuste" role="group" aria-label="Volume de {alvoAjuste.name}">
-      <label for="volume-{alvoAjuste.id}">Volume de {alvoAjuste.name}: {volumeOf?.(alvoAjuste.id) ?? 100}%</label>
+      <label for="volume-{alvoAjuste.id}">Volume da voz de {alvoAjuste.name}: {volumeOf?.(alvoAjuste.id) ?? 100}%</label>
       <Slider
         id="volume-{alvoAjuste.id}"
         grande
@@ -169,10 +214,15 @@
         oninput={(percent) => onvolume?.(alvoAjuste.id, percent)}
       />
       <button type="button" class="botao" onclick={() => onvolume?.(alvoAjuste.id, 100)}>Restaurar 100%</button>
+      {#if alvoAjuste.sharingScreen && onScreenVolume}
+        {@render volumeDaTela(alvoAjuste.id, alvoAjuste.name)}
+        <button type="button" class="botao" onclick={() => onScreenVolume?.(alvoAjuste.id, 100)}>Restaurar volume da transmissão</button>
+      {/if}
     </div>
   {/if}
 
-  {#if temTela && sharer && layout.tela}
+  {#if sharer && layout.tela}
+    {@const telaAtual = sharer}
     <div
       class="tela"
       class:pequena
@@ -182,7 +232,27 @@
       onclick={aoClicarNaTela}
     >
       {#key chamadaVideo}
-        <ScreenViewer {backend} {sharer} {pequena} onalternar={() => (modo = pequena ? 'palco' : 'roda')} />
+        <ScreenViewer {backend} {sharer} {pequena}
+          onalternar={() => (modo = pequena ? 'palco' : 'roda')}
+          onparar={pararDeAssistir}
+          oncontexto={onScreenVolume && !telaAtual.isLocal ? () => {
+            ajustando = null;
+            ajusteTela = telaAtual.id;
+          } : undefined}>
+          {#snippet ajuste()}
+            {#if ajustandoTela}
+              <div class="escuro escuro-tela" role="presentation" onclick={(e) => {
+                e.preventDefault();
+                fecharAjuste();
+              }}></div>
+              <div class="ajuste ajuste-tela" role="group" aria-label="Volume da transmissão">
+                {@render volumeDaTela(telaAtual.id, telaAtual.name)}
+                <button type="button" class="botao" onclick={() => onScreenVolume?.(telaAtual.id, 100)}>Restaurar 100%</button>
+                <button type="button" class="botao" onclick={fecharAjuste}>Pronto</button>
+              </div>
+            {/if}
+          {/snippet}
+        </ScreenViewer>
       {/key}
     </div>
   {/if}
@@ -261,6 +331,18 @@
 
   .ajuste :global(.slider) {
     width: 100%;
+  }
+
+  .escuro-tela { position: absolute; }
+
+  .ajuste-tela {
+    position: absolute;
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: min(440px, calc(100% - 24px));
+    gap: 6px;
+    text-align: center;
   }
 
   /* Abaixo de barra, topo, rodapé e do ajuste de volume (z-index 4+); nunca por cima deles. */
