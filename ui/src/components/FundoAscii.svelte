@@ -26,7 +26,7 @@
     const contexto = el.getContext('2d');
     if (!contexto) return;
     const ctx = contexto;
-    const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const movimentoReduzido = matchMedia('(prefers-reduced-motion: reduce)');
     const larguraBase = Math.max(screen.width, TAMANHO_SALA.width) + FOLGA * 2;
     const alturaBase = Math.max(screen.height, TAMANHO_SALA.height) + FOLGA * 2;
     const cols = Math.ceil(larguraBase / CW);
@@ -133,6 +133,7 @@
     }
 
     const pararMovimento = acompanharMovimento((dx, dy) => {
+      if (movimentoReduzido.matches) return;
       recorteX += dx;
       recorteY += dy;
       agendar();
@@ -144,13 +145,11 @@
     ro.observe(viewport);
     ajustar();
 
-    const timer = quieto
-      ? undefined
-      : setInterval(() => {
-          if (document.hidden || redimensionando || frame !== undefined) return;
-          t++;
-          quadro();
-        }, 125);
+    const timer = setInterval(() => {
+      if (document.hidden || redimensionando || frame !== undefined) return;
+      t++;
+      quadro();
+    }, 125);
 
     return () => {
       pararMovimento?.();
@@ -203,9 +202,5 @@
     left: 0;
     max-width: none;
     background: #060608;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .camada-fundo, .veu { transition: none; }
   }
 </style>

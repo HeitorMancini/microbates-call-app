@@ -96,15 +96,30 @@ it('expande a superfície durante uma transição que ultrapassa o tamanho inici
   h.unmount();
 });
 
-it('movimento reduzido mantém decoração estática depois do resize', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: true }));
-  const h = render(FundoAscii);
+it('movimento reduzido só desativa a paralaxe: o recorte e a animação continuam', async () => {
+  const preferencia = { matches: true };
+  vi.spyOn(window, 'matchMedia').mockReturnValue(preferencia as MediaQueryList);
+  const desenhar = vi.fn();
+  vi.spyOn(motor, 'prepararCena').mockReturnValue(desenhar);
+  const { container, unmount } = render(FundoAscii);
   await tick();
-  largura = 800;
+  const canvas = container.querySelector('canvas')!;
+  const transform = canvas.style.transform;
+  mover(50, 25);
+  vi.advanceTimersToNextFrame();
+  expect(canvas.style.transform).toBe(transform);
+
+  largura = canvas.width + 250;
   notificar();
   vi.advanceTimersToNextFrame();
-  limpar.mockClear();
-  await vi.advanceTimersByTimeAsync(500);
-  expect(limpar).not.toHaveBeenCalled();
-  h.unmount();
+  expect(canvas.width).toBeGreaterThan(largura);
+  await vi.advanceTimersByTimeAsync(125);
+  expect(desenhar).toHaveBeenLastCalledWith(expect.any(Function), 1);
+
+  const antes = canvas.style.transform;
+  preferencia.matches = false;
+  mover(50, 0);
+  vi.advanceTimersToNextFrame();
+  expect(canvas.style.transform).not.toBe(antes);
+  unmount();
 });

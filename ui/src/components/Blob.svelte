@@ -74,8 +74,6 @@
       .join(', '),
   );
 
-  const reduzMovimento = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-
   let hostBrilho: HTMLSpanElement;
   let brilho = $state<Brilho | null>(null);
   let carregandoBrilho = false;
@@ -85,10 +83,9 @@
   // import pendente nessas atualizações e o blob perdia o brilho para sempre.
   let destruido = false;
 
-  // Só carrega o voice-glow (fora do pacote inicial) na primeira fala; sem
-  // movimento reduzido não carrega nunca (contorno estático no lugar).
+  // Só carrega o voice-glow (fora do pacote inicial) na primeira fala.
   $effect(() => {
-    if (reduzMovimento || !participant.speaking || carregandoBrilho) return;
+    if (!participant.speaking || carregandoBrilho) return;
     carregandoBrilho = true;
     void import('../lib/brilho').then(({ montarBrilho }) => {
       if (destruido) return;
@@ -109,7 +106,6 @@
 <li
   class="blob"
   class:pequeno
-  class:falando={participant.speaking}
   data-testid="participante"
   data-speaking={participant.speaking}
   data-muted={participant.muted}
@@ -123,12 +119,7 @@
 >
   {#snippet avatarVisual()}
     <div class="avatar" aria-hidden="true">
-      <span
-        class="brilho"
-        class:estatico={reduzMovimento}
-        style:--cor-contorno={destaque.cor}
-        bind:this={hostBrilho}
-      ></span>
+      <span class="brilho" bind:this={hostBrilho}></span>
       {#if camera}
         <video class="camera" class:espelhada={participant.isLocal} bind:this={cameraVideo}
           autoplay muted playsinline></video>
@@ -235,11 +226,6 @@
     bottom: -16%;
     border-radius: 50%;
     pointer-events: none;
-  }
-
-  .falando .brilho.estatico {
-    outline: 3px solid var(--cor-contorno, #fff);
-    outline-offset: 2px;
   }
 
   .selo {
