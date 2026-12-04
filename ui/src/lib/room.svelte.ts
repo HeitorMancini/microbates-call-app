@@ -74,6 +74,8 @@ export class RoomStore {
   micSensitivity = $state(100);
   /** Volume local por pessoa (id → %); ausente = 100. */
   volumes = $state<Record<string, number>>({});
+  screenVolumes = $state<Record<string, number>>({});
+  screenViewerPaused = $state(false);
   screenSources = $state<ScreenSource[]>([]);
   sharePreset = $state<ScreenPreset>('1080p30');
   cameraActive = $state(false);
@@ -220,6 +222,7 @@ export class RoomStore {
       this.roomName = call.name;
       this.serverUrl = clean.serverUrl;
       this.roda = roda;
+      if (this.call?.id !== call.id) this.screenViewerPaused = false;
       this.call = call;
       await this.backend.joinRoom(clean);
     });
@@ -241,6 +244,7 @@ export class RoomStore {
     this.falhaTroca = false;
     this.roda = null;
     this.call = null;
+    this.screenViewerPaused = false;
     this.announce('Você saiu da sala.');
   }
 
@@ -381,6 +385,19 @@ export class RoomStore {
   async setParticipantVolume(id: string, percent: number) {
     const value = Math.min(200, Math.max(0, Math.round(percent)));
     if (await this.#run(() => this.backend.setParticipantVolume(id, value))) this.volumes[id] = value;
+  }
+
+  screenVolumeOf(id: string): number {
+    return this.screenVolumes[id] ?? 100;
+  }
+
+  async setScreenViewerPaused(callId: string, paused: boolean) {
+    if (this.call?.id === callId) this.screenViewerPaused = paused;
+  }
+
+  async setScreenVolume(id: string, percent: number) {
+    const value = Math.min(200, Math.max(0, Math.round(percent)));
+    if (await this.#run(() => this.backend.setScreenVolume(id, value))) this.screenVolumes[id] = value;
   }
 
   async loadScreenSources() {

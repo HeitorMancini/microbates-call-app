@@ -23,6 +23,7 @@ export function createTauriBackend(): Backend {
       listen<T>(event, (e) => cb(e.payload));
 
   const video = createDesktopVideo(() => invoke<ViewerCredentials>('viewer_credentials'));
+  let selecaoAudio: Promise<void> = Promise.resolve();
   return {
     kind: 'tauri',
     joinRoom: ({ serverUrl, room, accessToken }) => invoke('join_room', { serverUrl, room, accessToken }),
@@ -37,6 +38,12 @@ export function createTauriBackend(): Backend {
     setMicSensitivity: (percent) => invoke('set_mic_sensitivity', { percent }),
     getMicLevel: () => invoke<number>('mic_level'),
     setParticipantVolume: (id, percent) => invoke('set_participant_volume', { id, percent }),
+    setScreenVolume: (id, percent) => invoke('set_screen_volume', { id, percent }),
+    selectScreenAudio(id) {
+      const selecao = selecaoAudio.then(() => invoke<void>('select_screen_audio', { id }));
+      selecaoAudio = selecao.catch(() => {});
+      return selecao;
+    },
     listScreenSources: () => invoke<ScreenSource[]>('list_screen_sources'),
     startScreenShare: (sourceId, preset, withAudio) =>
       invoke('start_screen_share', { sourceId, preset, withAudio }),

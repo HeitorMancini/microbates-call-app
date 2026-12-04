@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import type { Backend, Participant, VideoSession, VideoStats, VideoStatus } from '../lib/types';
   import Icon from './Icon.svelte';
 
@@ -8,11 +8,17 @@
     sharer,
     pequena,
     onalternar,
+    onparar,
+    oncontexto,
+    ajuste,
   }: {
     backend: Backend;
     sharer: Participant;
     pequena: boolean;
     onalternar?: () => void;
+    onparar?: () => void;
+    oncontexto?: () => void;
+    ajuste?: Snippet;
   } = $props();
 
   // Só o id: `sharer` é recriado a cada fala/mute e não pode religar o vídeo.
@@ -94,6 +100,11 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (oncontexto && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+      e.preventDefault();
+      oncontexto();
+      return;
+    }
     // Pequena (roda): sem tela cheia por teclado/duplo-clique, só "Ampliar tela".
     if (pequena) return;
     if (e.key === 'f' || e.key === 'F') {
@@ -117,10 +128,15 @@
     class:pequena
     bind:this={frame}
     data-obstaculo-controles
-    tabindex={pequena ? -1 : 0}
+    tabindex={pequena && !oncontexto ? -1 : 0}
     role="region"
     aria-label={pequena ? 'Transmissão de tela' : 'Transmissão de tela. Tecle F para tela cheia.'}
     onkeydown={onKey}
+    oncontextmenu={(e) => {
+      if (!oncontexto) return;
+      e.preventDefault();
+      oncontexto();
+    }}
     ondblclick={pequena ? undefined : toggleFullscreen}
   >
     <video
@@ -155,6 +171,12 @@
         <Icon name={pequena ? 'expand' : 'roda'} size={18} />
       </button>
     {/if}
+    {#if onparar}
+      <button type="button" class="botao icone parar" onclick={onparar}
+        aria-label="Parar de assistir" title="Parar de assistir">
+        <Icon name="close" size={18} />
+      </button>
+    {/if}
     {#if !pequena}
       <div class="controles">
         <button
@@ -168,6 +190,7 @@
         </button>
       </div>
     {/if}
+    {@render ajuste?.()}
   </div>
   {#if mostraDados}
     <p class="resolucao">{resolution} · {detail}</p>
@@ -206,6 +229,13 @@
   .moldura.cheia {
     aspect-ratio: auto;
     background: #000;
+  }
+
+  .parar {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 2;
   }
 
   video {

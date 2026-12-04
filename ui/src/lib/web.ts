@@ -2,8 +2,10 @@ import {
   ConnectionState,
   Room,
   RoomEvent,
+  Track,
   type Participant as LkParticipant,
   type RemoteParticipant,
+  type RemoteTrackPublication,
 } from 'livekit-client';
 import { tokenEndpoint } from './servidor';
 import { observeCameraTracks } from './camera';
@@ -77,6 +79,8 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
   let room: Room | undefined;
   let deafened = false;
   const volumes = new Map<string, number>();
+  const screenVolumes = new Map<string, number>();
+  let screenAudio: string | null = null;
   const stateCbs = new Set<(s: RoomState) => void>();
   const peopleCbs = new Set<(p: Participant[]) => void>();
 
@@ -92,8 +96,14 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
     peopleCbs.forEach((cb) => cb(list));
   };
 
-  const applyVolume = (p: RemoteParticipant) =>
+  const applyScreenVolume = (p: RemoteParticipant) => {
+    const percent = !deafened && p.identity === screenAudio ? (screenVolumes.get(p.identity) ?? 100) : 0;
+    p.setVolume(percent / 100, Track.Source.ScreenShareAudio);
+  };
+  const applyVolume = (p: RemoteParticipant) => {
     p.setVolume(deafened ? 0 : (volumes.get(p.identity) ?? 100) / 100);
+    applyScreenVolume(p);
+  };
   const applyVolumes = () => room?.remoteParticipants.forEach(applyVolume);
 
   const unsupported = (what: string) => () => Promise.reject(new Error(`${what} não está disponível no navegador.`));
@@ -109,6 +119,8 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
   return {
     kind: 'web',
     async joinRoom(params) {
+      screenAudio = null;
+      deafened = false;
       emitState({ status: 'connecting' });
       try {
         const creds = await requestCredentials(fetchImpl, params);
@@ -116,7 +128,10 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
         REFRESH_EVENTS.forEach((e) => next.on(e, emitPeople));
         next.on(RoomEvent.ParticipantConnected, applyVolume);
         next.on(RoomEvent.Reconnecting, () => emitState({ status: 'reconnecting' }));
-        next.on(RoomEvent.Reconnected, () => emitState({ status: 'connected' }));
+      next.on(RoomEvent.Reconnected, () => {
+        applyVolumes();
+        emitState({ status: 'connected' });
+      });
         next.on(RoomEvent.Disconnected, () => {
           if (room === next) emitState({ status: 'disconnected' });
         });
@@ -143,6 +158,10 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
       peopleCbs.forEach((cb) => cb([]));
     },
     async setMuted(muted) {
+      if (!muted && deafened) {
+        deafened = false;
+        applyVolumes();
+      }
       await room?.localParticipant.setMicrophoneEnabled(!muted);
       emitPeople();
     },
@@ -176,6 +195,19 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
       const p = room?.remoteParticipants.get(id);
       if (p) applyVolume(p);
     },
+    async setScreenVolume(id, percent) {
+      screenVolumes.set(id, percent);
+      const p = room?.remoteParticipants.get(id);
+      if (p) applyScreenVolume(p);
+    },
+    async selectScreenAudio(id) {
+      const previous = screenAudio;
+      screenAudio = id;
+      const old = previous === null ? undefined : room?.remoteParticipants.get(previous);
+      if (old) applyScreenVolume(old);
+      const current = id === null || id === previous ? undefined : room?.remoteParticipants.get(id);
+      if (current) applyScreenVolume(current);
+    },
     listScreenSources: async () => [],
     startScreenShare: unsupported('Compartilhar tela'),
     stopScreenShare: async () => {},
@@ -192,12 +224,20 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
     async openVideo(): Promise<VideoSession> {
       if (!room || room.state !== ConnectionState.Connected) throw new Error('Entre numa call primeiro.');
       const current = room;
-      const subscribeScreens = (p: RemoteParticipant) =>
-        p.trackPublications.forEach((pub) => pub.source === 'screen_share' && pub.setSubscribed(true));
+      const subscribeScreen = (pub: RemoteTrackPublication) => {
+        if (pub.source === Track.Source.ScreenShare) pub.setSubscribed(true);
+      };
+      const subscribeScreens = (p: RemoteParticipant) => p.trackPublications.forEach(subscribeScreen);
       current.remoteParticipants.forEach(subscribeScreens);
       current.on(RoomEvent.ParticipantConnected, subscribeScreens);
-      current.on(RoomEvent.TrackPublished, (pub) => pub.source === 'screen_share' && pub.setSubscribed(true));
-      return videoSessionFromRoom(current, false);
+      current.on(RoomEvent.TrackPublished, subscribeScreen);
+      return {
+        ...videoSessionFromRoom(current, false),
+        close() {
+          current.off(RoomEvent.ParticipantConnected, subscribeScreens);
+          current.off(RoomEvent.TrackPublished, subscribeScreen);
+        },
+      };
     },
   };
 }

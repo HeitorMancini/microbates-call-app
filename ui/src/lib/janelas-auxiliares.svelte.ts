@@ -68,7 +68,7 @@ function grupos(
       dados: () => campos(store, [
         'status', 'error', 'participants', 'deafened', 'roomName', 'roda', 'call',
         'devices', 'selectedInput', 'selectedOutput', 'micVolume', 'noiseSuppression', 'micSensitivity',
-        'volumes', 'sharePreset', 'cameraActive', 'cameraBusy', 'cameras', 'selectedCamera',
+        'volumes', 'screenVolumes', 'screenViewerPaused', 'sharePreset', 'cameraActive', 'cameraBusy', 'cameras', 'selectedCamera',
         'cameraListError', 'cameraListBusy', 'busy', 'announcement', 'trocando', 'falhaTroca', 'update',
       ]),
       comandos: {
@@ -83,6 +83,8 @@ function grupos(
         setNoiseSuppression: store.setNoiseSuppression.bind(store),
         setMicSensitivity: store.setMicSensitivity.bind(store),
         setParticipantVolume: store.setParticipantVolume.bind(store),
+        setScreenVolume: store.setScreenVolume.bind(store),
+        setScreenViewerPaused: store.setScreenViewerPaused.bind(store),
         loadScreenSources: store.loadScreenSources.bind(store),
         startShare: store.startShare.bind(store),
         stopShare: store.stopShare.bind(store),
