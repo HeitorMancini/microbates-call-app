@@ -14,13 +14,21 @@ mod imp {
     use sheeshcord_core::{
         BoxError, ScreenPreset, ScreenSource, ScreenSourceInfo, ScreenSourceKind,
     };
-    use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};
+    use windows::Graphics::Capture::{GraphicsCaptureAccess, GraphicsCaptureAccessKind};
+    use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
+    use windows::Win32::Foundation::{E_ACCESSDENIED, E_NOTIMPL};
+    use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+    use windows_capture::capture::{
+        CaptureControl, Context, GraphicsCaptureApiError, GraphicsCaptureApiHandler,
+    };
     use windows_capture::frame::Frame;
-    use windows_capture::graphics_capture_api::InternalCaptureControl;
+    use windows_capture::graphics_capture_api::{
+        Error as SessionError, GraphicsCaptureApi, InternalCaptureControl,
+    };
     use windows_capture::monitor::Monitor;
     use windows_capture::settings::{
         ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
-        MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
+        GraphicsCaptureItemType, MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
     };
     use windows_capture::window::Window;
 
@@ -86,20 +94,82 @@ mod imp {
         Err(format!("fonte de tela desconhecida: {source_id}").into())
     }
 
-    fn settings<T>(item: T, flags: (MediaHub, u32)) -> Settings<(MediaHub, u32), T>
+    fn border_settings() -> DrawBorderSettings {
+        // The capability check and consent prompt both use WinRT on this worker.
+        if let Err(error) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+            tracing::debug!(%error, "borderless screen capture unavailable; using system border");
+            return DrawBorderSettings::Default;
+        }
+        let border = match GraphicsCaptureApi::is_border_settings_supported() {
+            Ok(true) => {
+                let status = GraphicsCaptureAccess::RequestAccessAsync(
+                    GraphicsCaptureAccessKind::Borderless,
+                )
+                .and_then(|operation| operation.join());
+                match status {
+                    Ok(AppCapabilityAccessStatus::Allowed) => DrawBorderSettings::WithoutBorder,
+                    Ok(_) => DrawBorderSettings::Default,
+                    Err(error) => {
+                        tracing::debug!(%error, "borderless screen capture unavailable; using system border");
+                        DrawBorderSettings::Default
+                    }
+                }
+            }
+            _ => DrawBorderSettings::Default,
+        };
+        unsafe { RoUninitialize() };
+        border
+    }
+
+    fn settings<T>(
+        item: T,
+        flags: (MediaHub, u32),
+        border: DrawBorderSettings,
+    ) -> Settings<(MediaHub, u32), T>
     where
         T: TryInto<windows_capture::settings::GraphicsCaptureItemType>,
     {
         Settings::new(
             item,
-            CursorCaptureSettings::WithCursor,
-            DrawBorderSettings::WithoutBorder,
+            CursorCaptureSettings::Default,
+            border,
             SecondaryWindowSettings::Default,
             MinimumUpdateIntervalSettings::Default,
             DirtyRegionSettings::Default,
             ColorFormat::Bgra8,
             flags,
         )
+    }
+
+    fn start_capture<T>(
+        item: T,
+        flags: (MediaHub, u32),
+        border: DrawBorderSettings,
+    ) -> Result<CaptureControl<Handler, BoxError>, GraphicsCaptureApiError<BoxError>>
+    where
+        T: TryInto<GraphicsCaptureItemType> + Copy + Send + 'static,
+    {
+        let result = Handler::start_free_threaded(settings(item, flags.clone(), border));
+        if border != DrawBorderSettings::Default
+            && match &result {
+                Err(GraphicsCaptureApiError::GraphicsCaptureApiError(
+                    SessionError::BorderConfigUnsupported,
+                )) => true,
+                Err(GraphicsCaptureApiError::GraphicsCaptureApiError(
+                    SessionError::WindowsError(error),
+                )) => {
+                    matches!(error.code(), E_ACCESSDENIED | E_NOTIMPL)
+                }
+                _ => false,
+            }
+        {
+            return Handler::start_free_threaded(settings(
+                item,
+                flags,
+                DrawBorderSettings::Default,
+            ));
+        }
+        result
     }
 
     /// Whose audio goes with `source_id`: a window's own app, or the whole system without
@@ -193,11 +263,16 @@ mod imp {
         ) -> Result<(), BoxError> {
             self.stop_capture();
             let flags = (self.hub.clone(), preset.fps());
-            let control = match resolve(source_id)? {
-                Target::Monitor(m) => Handler::start_free_threaded(settings(m, flags)),
-                Target::Window(w) => Handler::start_free_threaded(settings(w, flags)),
-            }
-            .map_err(|e| format!("falha ao iniciar captura de tela: {e}"))?;
+            let target = resolve(source_id)?;
+            let control = tokio::task::spawn_blocking(move || {
+                let border = border_settings();
+                match target {
+                    Target::Monitor(m) => start_capture(m, flags, border),
+                    Target::Window(w) => start_capture(w, flags, border),
+                }
+                .map_err(|e| format!("falha ao iniciar captura de tela: {e}"))
+            })
+            .await??;
             *lock(&self.control) = Some(control);
             if with_audio {
                 match audio_target(source_id, std::process::id(), pid_for_hwnd) {

@@ -62,8 +62,9 @@ try {
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap11="http://schemas.microsoft.com/appx/manifest/uap/windows10/11"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap rescap">
+         IgnorableNamespaces="uap uap11 rescap">
   <Identity Name="$PackageName" Publisher="$publisherXml" Version="$PackageVersion" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>$displayNameXml</DisplayName>
@@ -85,6 +86,7 @@ try {
     </Application>
   </Applications>
   <Capabilities>
+    <uap11:Capability Name="graphicsCaptureWithoutBorder" />
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
 </Package>
