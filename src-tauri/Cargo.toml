@@ -10,12 +10,17 @@ publish = false
 name = "sheeshcord_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["standalone-updater"]
+standalone-updater = ["dep:tauri-plugin-updater"]
+msstore = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-updater = "2"
+tauri-plugin-updater = { version = "2", optional = true }
 core = { path = "../crates/core" }
 media = { path = "../crates/media", features = ["fake"] }
 serde = { workspace = true }

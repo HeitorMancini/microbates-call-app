@@ -291,16 +291,26 @@ fn desligar_autofill(janela: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 fn desligar_autofill(_janela: &tauri::WebviewWindow) {}
 
+#[tauri::command]
+pub fn get_native_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "standalone-updater")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
         .on_window_event(aux_windows::evento)
         .setup(|app| {
             let updater = update::UpdateService::new();
+            #[cfg(feature = "standalone-updater")]
             let run_updater =
                 !cfg!(debug_assertions) && updater.state() == update::UpdateState::Idle;
             app.manage(updater);
+            #[cfg(feature = "standalone-updater")]
             if run_updater {
                 tauri::async_runtime::spawn(update::run(app.handle().clone()));
             }
@@ -347,6 +357,7 @@ pub fn run() {
             update::install_update,
             update::check_update_now,
             update::app_version,
+            get_native_version,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o μChat");
