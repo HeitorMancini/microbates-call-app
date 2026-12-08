@@ -446,6 +446,10 @@ assert!(resolve_cache_file(root, "/missing").is_ok()); // request maps safely; 4
 Also test Windows-drive/absolute paths, duplicate separators, query/fragment
 stripping by URL parsing, `index.html` for `/`, and MIME mapping for `.html`,
 `.js`, `.css`, `.svg`, `.woff2`, `.png`, and octet-stream fallback.
+For a `Bundled` selection, inject a fake bundle reader and assert it receives
+the normalized path. For a `Cached` selection with a missing file, assert the
+response is 404 and the fake bundle reader is never called; this pins the
+no-mixed-source invariant.
 
 - [ ] **Step 2: Run tests and verify they fail**
 
