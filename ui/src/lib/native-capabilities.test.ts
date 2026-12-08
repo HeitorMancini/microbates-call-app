@@ -42,6 +42,25 @@ describe('isNativeFeatureSupported', () => {
     expect(await isNativeFeatureSupported('0.8.5')).toBe(true);
   });
 
+  it('propagates a genuine get_native_version IPC failure', async () => {
+    const failure = 'Command get_native_version not allowed by ACL';
+    native.invoke.mockRejectedValueOnce(failure);
+    const isNativeFeatureSupported = await loadHelper();
+
+    await expect(isNativeFeatureSupported('0.8.5')).rejects.toBe(failure);
+    expect(native.invoke).toHaveBeenCalledOnce();
+  });
+
+  it('propagates a genuine app_version IPC failure after fallback', async () => {
+    const failure = new Error('app_version serialization failed');
+    native.invoke
+      .mockRejectedValueOnce('Command get_native_version not found')
+      .mockRejectedValueOnce(failure);
+    const isNativeFeatureSupported = await loadHelper();
+
+    await expect(isNativeFeatureSupported('0.8.5')).rejects.toBe(failure);
+  });
+
   it('rejects an invalid requested semver before checking the environment', async () => {
     native.active = false;
     const isNativeFeatureSupported = await loadHelper();

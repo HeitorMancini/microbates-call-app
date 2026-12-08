@@ -3,13 +3,19 @@ import { gte, valid } from 'semver';
 
 let nativeVersionPromise: Promise<string | null> | undefined;
 
+function isCommandUnavailable(error: unknown, command: string): boolean {
+  return error === `Command ${command} not found`;
+}
+
 async function lookupNativeVersion(): Promise<string | null> {
   try {
     return await invoke<string>('get_native_version');
-  } catch {
+  } catch (error) {
+    if (!isCommandUnavailable(error, 'get_native_version')) throw error;
     try {
       return await invoke<string>('app_version');
-    } catch {
+    } catch (error) {
+      if (!isCommandUnavailable(error, 'app_version')) throw error;
       return null;
     }
   }
