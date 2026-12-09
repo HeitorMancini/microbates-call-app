@@ -83,6 +83,21 @@ function New-DeterministicZip {
     }
 }
 
+function Invoke-FileReplace {
+    param(
+        [Parameter(Mandatory)]
+        [string] $SourcePath,
+
+        [Parameter(Mandatory)]
+        [string] $DestinationPath,
+
+        [Parameter(Mandatory)]
+        [string] $BackupPath
+    )
+
+    [IO.File]::Replace($SourcePath, $DestinationPath, $BackupPath)
+}
+
 function Publish-ManifestAtomically {
     param(
         [Parameter(Mandatory)]
@@ -93,22 +108,48 @@ function Publish-ManifestAtomically {
     )
 
     $backupPath = "$StagedPath.backup"
-    try {
-        if (Test-Path -LiteralPath $FinalPath -PathType Leaf) {
-            [IO.File]::Replace($StagedPath, $FinalPath, $backupPath)
-            return
-        }
-
+    if (-not (Test-Path -LiteralPath $FinalPath -PathType Leaf)) {
         try {
             [IO.File]::Move($StagedPath, $FinalPath)
+            return
         } catch [IO.IOException] {
             if (-not (Test-Path -LiteralPath $FinalPath -PathType Leaf)) {
                 throw
             }
-            [IO.File]::Replace($StagedPath, $FinalPath, $backupPath)
         }
+    }
+
+    $replacementSucceeded = $false
+    try {
+        Invoke-FileReplace $StagedPath $FinalPath $backupPath
+        $replacementSucceeded = $true
+    } catch {
+        $replaceError = $_
+        if (
+            -not (Test-Path -LiteralPath $FinalPath -PathType Leaf) -and
+            (Test-Path -LiteralPath $backupPath -PathType Leaf)
+        ) {
+            try {
+                [IO.File]::Move($backupPath, $FinalPath)
+            } catch [IO.IOException] {
+                if (-not (Test-Path -LiteralPath $FinalPath -PathType Leaf)) {
+                    throw
+                }
+            }
+        }
+
+        if (
+            (Test-Path -LiteralPath $FinalPath -PathType Leaf) -and
+            (Test-Path -LiteralPath $StagedPath -PathType Leaf)
+        ) {
+            Remove-Item -LiteralPath $StagedPath -Force
+        }
+        throw $replaceError
     } finally {
-        if (Test-Path -LiteralPath $backupPath) {
+        if (
+            $replacementSucceeded -and
+            (Test-Path -LiteralPath $backupPath -PathType Leaf)
+        ) {
             Remove-Item -LiteralPath $backupPath -Force
         }
     }
@@ -172,6 +213,7 @@ $manifestPath = Join-Path $outputDirectory.FullName 'ui-manifest.json'
 $stageId = [guid]::NewGuid().ToString('N')
 $stagedZipPath = Join-Path $outputDirectory.FullName ".$zipName.$stageId.stage"
 $stagedManifestPath = Join-Path $outputDirectory.FullName ".ui-manifest.json.$stageId.stage"
+$manifestPublicationAttempted = $false
 
 try {
     New-DeterministicZip -SourceDirectory $uiDist -Destination $stagedZipPath
@@ -207,12 +249,20 @@ try {
         }
     }
 
+    $manifestPublicationAttempted = $true
     Publish-ManifestAtomically -StagedPath $stagedManifestPath -FinalPath $manifestPath
 } finally {
-    foreach ($stagedPath in $stagedZipPath, $stagedManifestPath) {
-        if (Test-Path -LiteralPath $stagedPath) {
-            Remove-Item -LiteralPath $stagedPath -Force
-        }
+    if (Test-Path -LiteralPath $stagedZipPath) {
+        Remove-Item -LiteralPath $stagedZipPath -Force
+    }
+    if (
+        (Test-Path -LiteralPath $stagedManifestPath) -and
+        (
+            -not $manifestPublicationAttempted -or
+            (Test-Path -LiteralPath $manifestPath -PathType Leaf)
+        )
+    ) {
+        Remove-Item -LiteralPath $stagedManifestPath -Force
     }
 }
 
