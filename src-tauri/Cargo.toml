@@ -33,6 +33,7 @@ semver = { version = "1", features = ["serde"] }
 sha2 = "0.10"
 hex = "0.4"
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -41,4 +42,4 @@ tempfile = "3"
 # Mesmas versões que o wry já usa; só para desligar o autofill do WebView2.
 webview2-com = "0.39"
 windows-core = "0.62"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging"] }

@@ -22,6 +22,7 @@ use model::{
     ViewerCredentials, EVENT_PARTICIPANTS, EVENT_STATE,
 };
 use room::{EventSink, RoomError, RoomService};
+use ui_ota::{UiOtaService, UiOtaState, UiPaths, UiSelection, UiUpdateOutcome};
 
 /// Variável de ambiente que troca microfone/tela reais por tom de 440 Hz e barras de cor.
 pub const FAKE_MEDIA_ENV: &str = "SHEESHCORD_FAKE_MEDIA";
@@ -293,8 +294,22 @@ fn desligar_autofill(janela: &tauri::WebviewWindow) {
 fn desligar_autofill(_janela: &tauri::WebviewWindow) {}
 
 #[tauri::command]
-pub fn get_native_version() -> String {
+fn get_native_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
+}
+
+#[tauri::command]
+fn get_pending_ui_update(state: State<'_, UiOtaState>) -> Option<String> {
+    state.pending_version()
+}
+
+#[tauri::command]
+fn restart_for_ui_update(app: AppHandle, state: State<'_, UiOtaState>) -> Result<(), String> {
+    if state.pending_version().is_none() {
+        Err("nenhuma atualização de interface pronta".into())
+    } else {
+        app.restart()
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -306,6 +321,54 @@ pub fn run() {
     builder
         .on_window_event(aux_windows::evento)
         .setup(|app| {
+            let ui_state = UiOtaState::default();
+            app.manage(ui_state.clone());
+            let bundled_version = match app.asset_resolver().get("ui-version.json".into()) {
+                Some(asset) => match ui_ota::parse_bundled_ui_version(asset.bytes()) {
+                    Ok(version) => Some(version),
+                    Err(error) => {
+                        tracing::warn!(%error, "ui-version.json incluído é inválido; OTA desativado nesta execução");
+                        None
+                    }
+                },
+                None => {
+                    tracing::warn!("ui-version.json não encontrado no bundle; OTA desativado nesta execução");
+                    None
+                }
+            };
+            let paths = match UiPaths::from_app(app.handle()) {
+                Ok(paths) => Some(paths),
+                Err(error) => {
+                    tracing::warn!(%error, "não foi possível resolver o cache da interface; usando bundle");
+                    None
+                }
+            };
+            let selection = match (&paths, &bundled_version) {
+                (Some(paths), Some(version)) => ui_ota::select_ui_at_startup(paths, version),
+                _ => UiSelection::Bundled,
+            };
+            app.manage(selection);
+            if let (Some(paths), Some(version)) = (paths, bundled_version) {
+                match UiOtaService::new(paths, ui_state) {
+                    Ok(service) => {
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            match service.check_and_activate(&version).await {
+                                Ok(UiUpdateOutcome::Updated { version }) => {
+                                    if let Err(error) =
+                                        handle.emit("ui://update-ready", serde_json::json!({ "version": version }))
+                                    {
+                                        tracing::warn!(%error, "falha ao emitir ui://update-ready");
+                                    }
+                                }
+                                Ok(UiUpdateOutcome::Current) => {}
+                                Err(error) => tracing::warn!(%error, "falha ao atualizar interface; mantendo versão atual"),
+                            }
+                        });
+                    }
+                    Err(error) => tracing::warn!(%error, "falha ao criar cliente OTA; mantendo interface atual"),
+                }
+            }
             let updater = update::UpdateService::new();
             #[cfg(feature = "standalone-updater")]
             let run_updater =
@@ -359,6 +422,8 @@ pub fn run() {
             update::check_update_now,
             update::app_version,
             get_native_version,
+            get_pending_ui_update,
+            restart_for_ui_update,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o μChat");
