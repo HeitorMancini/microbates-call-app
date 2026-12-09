@@ -110,7 +110,7 @@ describe('RoomScreen', () => {
     store.update = { status: 'ready', version: '0.6.0' };
     await user.click(await screen.findByRole('button', { name: 'Reiniciar para atualizar (v0.6.0)' }));
     expect(install).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Isso encerra a call. Reiniciar?' }));
+    await user.click(screen.getByRole('button', { name: 'Reiniciar app?' }));
     expect(install).toHaveBeenCalledOnce();
   });
 
@@ -120,9 +120,9 @@ describe('RoomScreen', () => {
     const restart = vi.spyOn(store.backend, 'restartForUiUpdate').mockReturnValue(reinicio.promise);
     store.pendingUiVersion = '0.3.2';
 
-    await user.click(await screen.findByRole('button', { name: 'Nova interface pronta (v0.3.2). Reiniciar?' }));
+    await user.click(await screen.findByRole('button', { name: 'Nova atualização pendente. Reiniciar?' }));
     expect(restart).not.toHaveBeenCalled();
-    const confirmar = screen.getByRole('button', { name: 'Isso encerra a call. Reiniciar interface?' });
+    const confirmar = screen.getByRole('button', { name: 'Reiniciar app?' });
     await user.click(confirmar);
     await user.click(confirmar);
 

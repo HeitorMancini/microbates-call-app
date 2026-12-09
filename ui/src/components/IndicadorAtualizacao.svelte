@@ -39,7 +39,7 @@
   </span>
 {:else if store.update.status === 'ready'}
   <button type="button" class="atualizar" aria-busy={instalando} onclick={clicar} onblur={() => (confirmando = false)}>
-    {confirmando ? 'Isso encerra a call. Reiniciar?' : `Reiniciar para atualizar (v${store.update.version})`}
+    {confirmando ? 'Reiniciar app?' : `Reiniciar para atualizar (v${store.update.version})`}
   </button>
 {:else if store.pendingUiVersion}
   <span role="status">
@@ -52,8 +52,8 @@
       onblur={() => (confirmandoInterface = false)}
     >
       {confirmandoInterface
-        ? 'Isso encerra a call. Reiniciar interface?'
-        : `Nova interface pronta (v${store.pendingUiVersion}). Reiniciar?`}
+        ? 'Reiniciar app?'
+        : `Nova atualização pendente. Reiniciar?`}
     </button>
   </span>
 {/if}
