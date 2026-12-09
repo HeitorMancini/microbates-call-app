@@ -124,13 +124,25 @@ export class RoomStore {
     if (this.#ready) return this.#ready;
     const generation = ++this.#lifecycleGeneration;
     const current = () => generation === this.#lifecycleGeneration;
-    const acquire = async (subscription: Promise<Unlisten>) => {
-      const unlisten = await subscription;
-      if (current()) this.#unlisten.push(unlisten);
-      else unlisten();
+    const fail = (error: unknown): never => {
+      if (current()) {
+        this.#lifecycleGeneration++;
+        this.#unlisten.forEach((stop) => stop());
+        this.#unlisten = [];
+      }
+      throw error;
     };
-    this.#ready = (async () => {
-      const settled = await Promise.allSettled([
+    const acquire = async (subscription: Promise<Unlisten>) => {
+      try {
+        const unlisten = await subscription;
+        if (current()) this.#unlisten.push(unlisten);
+        else unlisten();
+      } catch (error) {
+        fail(error);
+      }
+    };
+    const starting = (async () => {
+      await Promise.all([
         acquire(this.backend.onRoomState((s) => {
           if (!current()) return;
           const was = this.status;
@@ -174,12 +186,6 @@ export class RoomStore {
         }) ?? Promise.resolve(() => {})),
       ]);
       if (!current()) return;
-      const failed = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-      if (failed) {
-        this.#unlisten.forEach((stop) => stop());
-        this.#unlisten = [];
-        throw failed.reason;
-      }
 
       const update = await this.backend.getUpdateState().catch(() => this.update);
       if (!current()) return;
@@ -189,7 +195,11 @@ export class RoomStore {
       if (pendingUiVersion !== null) this.pendingUiVersion = pendingUiVersion;
       await this.#applySavedAudio();
     })();
-    return this.#ready;
+    this.#ready = starting;
+    void starting.catch(() => {
+      if (this.#ready === starting) this.#ready = null;
+    });
+    return starting;
   }
 
   stop() {
