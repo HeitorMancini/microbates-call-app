@@ -21,6 +21,7 @@
   }
 
   async function clicarInterface() {
+    if (reiniciandoInterface) return;
     if (!confirmandoInterface) {
       confirmandoInterface = true;
       return;
@@ -46,6 +47,7 @@
       type="button"
       class="atualizar"
       aria-busy={reiniciandoInterface}
+      disabled={reiniciandoInterface}
       onclick={clicarInterface}
       onblur={() => (confirmandoInterface = false)}
     >

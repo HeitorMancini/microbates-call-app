@@ -116,14 +116,22 @@ describe('RoomScreen', () => {
 
   it('interface pronta: indicador pede confirmação antes de reiniciar', async () => {
     const { store, user } = await setup();
-    const restart = vi.spyOn(store.backend, 'restartForUiUpdate');
+    const reinicio = Promise.withResolvers<void>();
+    const restart = vi.spyOn(store.backend, 'restartForUiUpdate').mockReturnValue(reinicio.promise);
     store.pendingUiVersion = '0.3.2';
 
     await user.click(await screen.findByRole('button', { name: 'Nova interface pronta (v0.3.2). Reiniciar?' }));
     expect(restart).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Isso encerra a call. Reiniciar interface?' }));
+    const confirmar = screen.getByRole('button', { name: 'Isso encerra a call. Reiniciar interface?' });
+    await user.click(confirmar);
+    await user.click(confirmar);
 
     expect(restart).toHaveBeenCalledOnce();
+    expect(confirmar).toBeDisabled();
+    expect(confirmar).toHaveAttribute('aria-busy', 'true');
+
+    reinicio.resolve();
+    await waitFor(() => expect(confirmar).not.toBeDisabled());
   });
 
   it('Sair da call desconecta', async () => {

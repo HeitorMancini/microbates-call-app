@@ -100,6 +100,7 @@ describe('RoomStore', () => {
   it('assina a interface pronta antes da consulta e aceita a versão do evento', async () => {
     const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
     const ordem: string[] = [];
+    const consulta = Promise.withResolvers<string | null>();
     let updateReady: ((version: string) => void) | undefined;
     Object.assign(backend, {
       onUiUpdateReady: vi.fn(async (callback: (version: string) => void) => {
@@ -109,16 +110,18 @@ describe('RoomStore', () => {
       }),
       getPendingUiUpdate: vi.fn(async () => {
         ordem.push('consulta');
-        return null;
+        return consulta.promise;
       }),
       restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
     });
     const store = makeStore(backend);
 
-    await store.start();
-    expect(ordem).toEqual(['evento', 'consulta']);
+    const starting = store.start();
+    await vi.waitFor(() => expect(ordem).toEqual(['evento', 'consulta']));
     expect(updateReady).toBeTypeOf('function');
     updateReady?.('0.3.2');
+    consulta.resolve(null);
+    await starting;
 
     expect(store.pendingUiVersion).toBe('0.3.2');
     store.stop();
@@ -136,6 +139,57 @@ describe('RoomStore', () => {
     await store.start();
 
     expect(store.pendingUiVersion).toBe('0.3.2');
+    store.stop();
+  });
+
+  it('limpa uma assinatura que termina depois de stop', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const assinatura = Promise.withResolvers<() => void>();
+    const assinaturaPendente = Promise.withResolvers<() => void>();
+    const unlisten = vi.fn();
+    const unlistenPendente = vi.fn();
+    Object.assign(backend, {
+      onRoomState: vi.fn(() => assinaturaPendente.promise),
+      onUiUpdateReady: vi.fn(() => assinatura.promise),
+      getPendingUiUpdate: vi.fn().mockResolvedValue(null),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    const starting = store.start();
+    await vi.waitFor(() => expect(backend.onUiUpdateReady).toHaveBeenCalledOnce());
+    store.stop();
+    assinatura.resolve(unlisten);
+
+    await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+    expect(backend.getPendingUiUpdate).not.toHaveBeenCalled();
+
+    assinaturaPendente.resolve(unlistenPendente);
+    await starting;
+    expect(unlistenPendente).toHaveBeenCalledOnce();
+  });
+
+  it('consulta antiga não sobrescreve o estado depois de reiniciar o store', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const consultaAntiga = Promise.withResolvers<string | null>();
+    Object.assign(backend, {
+      onUiUpdateReady: vi.fn(async () => () => {}),
+      getPendingUiUpdate: vi.fn()
+        .mockImplementationOnce(() => consultaAntiga.promise)
+        .mockResolvedValueOnce('0.4.0'),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    const primeiroStart = store.start();
+    await vi.waitFor(() => expect(backend.getPendingUiUpdate).toHaveBeenCalledOnce());
+    store.stop();
+    await store.start();
+    expect(store.pendingUiVersion).toBe('0.4.0');
+
+    consultaAntiga.resolve('0.3.2');
+    await primeiroStart;
+    expect(store.pendingUiVersion).toBe('0.4.0');
     store.stop();
   });
 

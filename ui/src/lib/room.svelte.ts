@@ -108,6 +108,7 @@ export class RoomStore {
   #tokenTimer: ReturnType<typeof setInterval> | null = null;
   #lastSentToken: string | null = null;
   #cameraGeneration = 0;
+  #lifecycleGeneration = 0;
   #leaving = false;
   /** Provedor do access token da conta logada (`AuthStore.accessToken`), injetado para
    * manter este store testável sem depender de `AuthStore`. */
@@ -120,9 +121,18 @@ export class RoomStore {
 
   /** Assina os eventos do backend. Idempotente. */
   start(): Promise<void> {
-    this.#ready ??= (async () => {
-      this.#unlisten = await Promise.all([
-        this.backend.onRoomState((s) => {
+    if (this.#ready) return this.#ready;
+    const generation = ++this.#lifecycleGeneration;
+    const current = () => generation === this.#lifecycleGeneration;
+    const acquire = async (subscription: Promise<Unlisten>) => {
+      const unlisten = await subscription;
+      if (current()) this.#unlisten.push(unlisten);
+      else unlisten();
+    };
+    this.#ready = (async () => {
+      const settled = await Promise.allSettled([
+        acquire(this.backend.onRoomState((s) => {
+          if (!current()) return;
           const was = this.status;
           this.status = s.status;
           if (s.status === 'error') this.error = s.error ?? 'A conexão com a sala falhou.';
@@ -143,24 +153,39 @@ export class RoomStore {
             this.deafened = false;
             this.participants = [];
           }
-        }),
-        this.backend.onParticipants((list) => {
+        })),
+        acquire(this.backend.onParticipants((list) => {
+          if (!current()) return;
           this.participants = list;
-        }),
-        this.backend.onUpdateState((s) => {
+        })),
+        acquire(this.backend.onUpdateState((s) => {
+          if (!current()) return;
           this.update = s;
-        }),
-        this.backend.onUiUpdateReady((version) => {
+        })),
+        acquire(this.backend.onUiUpdateReady((version) => {
+          if (!current()) return;
           this.pendingUiVersion = version;
-        }),
-        this.backend.camera?.onError((error) => {
+        })),
+        acquire(this.backend.camera?.onError((error) => {
+          if (!current()) return;
           this.#resetCamera();
           this.error = error;
           this.announce(error);
-        }) ?? Promise.resolve(() => {}),
+        }) ?? Promise.resolve(() => {})),
       ]);
-      this.update = await this.backend.getUpdateState().catch(() => this.update);
+      if (!current()) return;
+      const failed = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (failed) {
+        this.#unlisten.forEach((stop) => stop());
+        this.#unlisten = [];
+        throw failed.reason;
+      }
+
+      const update = await this.backend.getUpdateState().catch(() => this.update);
+      if (!current()) return;
+      this.update = update;
       const pendingUiVersion = await this.backend.getPendingUiUpdate().catch(() => null);
+      if (!current()) return;
       if (pendingUiVersion !== null) this.pendingUiVersion = pendingUiVersion;
       await this.#applySavedAudio();
     })();
@@ -168,6 +193,7 @@ export class RoomStore {
   }
 
   stop() {
+    this.#lifecycleGeneration++;
     this.#stopTokenSync();
     this.#resetCamera();
     this.#unlisten.forEach((u) => u());
