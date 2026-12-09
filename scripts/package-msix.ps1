@@ -1,4 +1,4 @@
-# Compile with CARGO_TARGET_DIR=C:\t and `pnpm tauri build --no-bundle` first.
+# Pass -Build to compile the updater-free Store executable, or omit it to package a prebuilt executable.
 # Copy the three identity values exactly as shown under Product identity in Partner Center.
 [CmdletBinding()]
 param(
@@ -18,6 +18,8 @@ param(
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+\.0$')]
     [string] $PackageVersion,
 
+    [switch] $Build,
+
     [string] $Executable = 'C:\t\release\sheeshcord-app.exe',
 
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\dist\msix')
@@ -25,6 +27,28 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot
+
+if ($Build) {
+    if ([string]::IsNullOrWhiteSpace($env:CARGO_TARGET_DIR)) {
+        $env:CARGO_TARGET_DIR = 'C:\t'
+    } elseif (-not [IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) {
+        $env:CARGO_TARGET_DIR = [IO.Path]::GetFullPath((Join-Path $repoRoot $env:CARGO_TARGET_DIR))
+    }
+
+    Push-Location $repoRoot
+    try {
+        # The doubled separator makes Tauri forward --no-default-features to Cargo.
+        & pnpm tauri build --no-bundle --features msstore -- -- --no-default-features
+        if ($LASTEXITCODE -ne 0) {
+            throw "Store-feature Tauri build failed (exit code $LASTEXITCODE)."
+        }
+    } finally {
+        Pop-Location
+    }
+
+    $Executable = Join-Path $env:CARGO_TARGET_DIR 'release\sheeshcord-app.exe'
+}
+
 $exe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 if (-not $PackageVersion) {
     $config = Get-Content (Join-Path $repoRoot 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json
