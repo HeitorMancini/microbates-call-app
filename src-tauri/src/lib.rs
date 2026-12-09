@@ -388,7 +388,7 @@ pub fn run() {
                 tauri::async_runtime::block_on(async move { RoomService::new(deps, sink) });
             app.manage(service);
             app.manage(HttpTokenProvider::new());
-            let mut main = app
+            let main = app
                 .config()
                 .app
                 .windows
@@ -396,10 +396,12 @@ pub fn run() {
                 .find(|window| window.label == "main")
                 .expect("main window configured")
                 .clone();
-            #[cfg(not(debug_assertions))]
-            {
+            #[cfg(not(dev))]
+            let main = {
+                let mut main = main;
                 main.url = ui_ota::protocol::app_webview_url();
-            }
+                main
+            };
             let janela = WebviewWindowBuilder::from_config(app.handle(), &main)?.build()?;
             desligar_autofill(&janela);
             Ok(())

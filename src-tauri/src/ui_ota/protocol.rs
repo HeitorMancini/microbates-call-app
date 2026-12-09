@@ -8,15 +8,15 @@ use tauri::{
     Manager, WebviewUrl,
 };
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(dev))]
 const APP_URL: &str = "microchat://localhost/index.html";
 
 pub fn app_webview_url() -> WebviewUrl {
-    #[cfg(debug_assertions)]
+    #[cfg(dev)]
     {
         WebviewUrl::App("index.html".into())
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(dev))]
     {
         WebviewUrl::CustomProtocol(APP_URL.parse().expect("valid microchat URL"))
     }
@@ -33,11 +33,18 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
             .csp
             .as_ref()
             .map(ToString::to_string);
+        let resolver = app.asset_resolver();
         serve_selection(
             &selection,
             request.uri().path(),
             |path| {
-                app.asset_resolver()
+                let wanted = format!("/{path}");
+                resolver
+                    .iter()
+                    .any(|(key, _)| key.as_ref() == wanted.as_str())
+            },
+            |path| {
+                resolver
                     .get(path.to_owned())
                     .map(|asset| (asset.bytes, asset.mime_type, asset.csp_header))
             },
@@ -115,25 +122,27 @@ pub fn resolve_cache_file(root: &Path, request_path: &str) -> Result<PathBuf, Ui
 }
 
 fn mime_for_path(path: &str) -> &'static str {
-    match Path::new(path)
+    let extension = Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
-    {
-        Some("html" | "htm") => "text/html; charset=utf-8",
-        Some("js" | "mjs") => "text/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("json" | "map") => "application/json",
-        Some("svg") => "image/svg+xml",
-        Some("woff2") => "font/woff2",
-        Some("woff") => "font/woff",
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        Some("avif") => "image/avif",
-        Some("ico") => "image/x-icon",
-        Some("wasm") => "application/wasm",
-        Some("txt") => "text/plain; charset=utf-8",
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        "txt" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }
@@ -153,9 +162,19 @@ fn response(
     builder.body(bytes).expect("valid local asset response")
 }
 
+fn resolve_bundled_asset(path: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    if exists(path) {
+        Some(path.to_owned())
+    } else {
+        let index = format!("{path}/index.html");
+        exists(&index).then_some(index)
+    }
+}
+
 fn serve_selection(
     selection: &UiSelection,
     request_path: &str,
+    bundle_exists: impl Fn(&str) -> bool,
     bundle_reader: impl FnOnce(&str) -> Option<(Vec<u8>, String, Option<String>)>,
     csp: Option<&str>,
 ) -> Response<Vec<u8>> {
@@ -190,7 +209,9 @@ fn serve_selection(
                 Err(_) => response(StatusCode::NOT_FOUND, Vec::new(), "text/plain", None),
             }
         }
-        UiSelection::Bundled => match bundle_reader(&relative) {
+        UiSelection::Bundled => match resolve_bundled_asset(&relative, bundle_exists)
+            .and_then(|path| bundle_reader(&path))
+        {
             Some((bytes, mime, asset_csp)) => {
                 response(StatusCode::OK, bytes, &mime, asset_csp.as_deref())
             }
@@ -280,8 +301,11 @@ mod tests {
     fn assigns_content_types_with_safe_fallback() {
         for (file, expected) in [
             ("index.html", "text/html; charset=utf-8"),
+            ("index.HTML", "text/html; charset=utf-8"),
             ("assets/main.js", "text/javascript; charset=utf-8"),
+            ("assets/main.JS", "text/javascript; charset=utf-8"),
             ("assets/main.css", "text/css; charset=utf-8"),
+            ("assets/main.CSS", "text/css; charset=utf-8"),
             ("assets/logo.svg", "image/svg+xml"),
             ("assets/font.woff2", "font/woff2"),
             ("assets/logo.png", "image/png"),
@@ -291,12 +315,28 @@ mod tests {
         }
     }
 
+    #[cfg(dev)]
+    #[test]
+    fn dev_windows_keep_the_tauri_app_url() {
+        assert_eq!(app_webview_url(), WebviewUrl::App("index.html".into()));
+    }
+
+    #[cfg(not(dev))]
+    #[test]
+    fn bundled_windows_use_the_microchat_protocol() {
+        assert!(matches!(
+            app_webview_url(),
+            WebviewUrl::CustomProtocol(url) if url.as_str() == "microchat://localhost/index.html"
+        ));
+    }
+
     #[test]
     fn bundled_assets_use_the_normalized_path_and_original_headers() {
         let path_seen = RefCell::new(None);
         let response = serve_selection(
             &UiSelection::Bundled,
             "/assets/a%20b.js",
+            |path| path == "assets/a b.js",
             |path| {
                 path_seen.replace(Some(path.to_owned()));
                 Some((
@@ -319,6 +359,7 @@ mod tests {
         let response = serve_selection(
             &UiSelection::Bundled,
             "/",
+            |path| path == "index.html",
             |path| {
                 assert_eq!(path, "index.html");
                 Some((
@@ -337,11 +378,47 @@ mod tests {
     }
 
     #[test]
+    fn missing_bundled_javascript_cannot_be_served_as_html() {
+        let response = serve_selection(
+            &UiSelection::Bundled,
+            "/assets/missing.js",
+            |_| false,
+            |path| {
+                assert_eq!(path, "assets/missing.js");
+                Some((
+                    b"<html>index fallback</html>".to_vec(),
+                    "text/html".to_owned(),
+                    None,
+                ))
+            },
+            None,
+        );
+        assert_eq!(response.status(), tauri::http::StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn bundled_directory_index_must_exist_before_it_is_served() {
+        let response = serve_selection(
+            &UiSelection::Bundled,
+            "/docs",
+            |path| path == "docs/index.html",
+            |path| {
+                assert_eq!(path, "docs/index.html");
+                Some((b"<h1>docs</h1>".to_vec(), "text/html".to_owned(), None))
+            },
+            None,
+        );
+        assert_eq!(response.status(), tauri::http::StatusCode::OK);
+        assert_eq!(response.body(), b"<h1>docs</h1>");
+    }
+
+    #[test]
     fn a_missing_cached_asset_is_404_and_never_uses_bundle() {
         let cache = cache_root();
         let response = serve_selection(
             &UiSelection::Cached(cache.path().canonicalize().unwrap()),
             "/missing.js",
+            |_| panic!("cache must not inspect bundled paths"),
             |_| panic!("cache must never fall back into the bundle"),
             None,
         );
@@ -359,6 +436,7 @@ mod tests {
             let response = serve_selection(
                 &UiSelection::Bundled,
                 path,
+                |_| panic!("invalid path must not inspect bundle"),
                 |_| panic!("invalid path must not reach bundle reader"),
                 None,
             );
@@ -373,6 +451,7 @@ mod tests {
         let response = serve_selection(
             &UiSelection::Cached(cache.path().canonicalize().unwrap()),
             "/",
+            |_| panic!("cache must not inspect bundled paths"),
             |_| panic!("cache must never use bundle"),
             Some("default-src 'self'; connect-src 'self' ipc:"),
         );
@@ -396,6 +475,7 @@ mod tests {
         let response = serve_selection(
             &UiSelection::Cached(cache.path().canonicalize().unwrap()),
             "/docs",
+            |_| panic!("cache must not inspect bundled paths"),
             |_| panic!("cache must never use bundle"),
             None,
         );
@@ -421,6 +501,7 @@ mod tests {
         let response = serve_selection(
             &UiSelection::Cached(cache.path().canonicalize().unwrap()),
             "/secret.js",
+            |_| panic!("cache must not inspect bundled paths"),
             |_| panic!("cache must never use bundle"),
             None,
         );
@@ -448,6 +529,7 @@ mod tests {
         let response = serve_selection(
             &UiSelection::Cached(cache.path().canonicalize().unwrap()),
             "/linked/secret.js",
+            |_| panic!("cache must not inspect bundled paths"),
             |_| panic!("cache must never use bundle"),
             None,
         );
