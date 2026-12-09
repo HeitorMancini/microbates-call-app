@@ -1,4 +1,5 @@
 mod archive;
+mod inventory;
 pub mod protocol;
 
 pub use archive::{extract_verified_zip, ArchiveLimits};
@@ -93,7 +94,9 @@ pub fn parse_ui_manifest(bytes: &[u8]) -> Result<UiManifest, UiOtaError> {
 }
 
 pub fn is_newer_ui_version(candidate: &str, current: &str) -> Result<bool, UiOtaError> {
-    Ok(Version::parse(candidate)? > Version::parse(current)?)
+    Ok(Version::parse(candidate)?
+        .cmp_precedence(&Version::parse(current)?)
+        .is_gt())
 }
 
 pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<String, UiOtaError> {
@@ -140,6 +143,7 @@ pub struct ActiveUi {
     pub version: String,
     pub sha256: String,
     pub directory: PathBuf,
+    pub inventory_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,8 +181,8 @@ pub fn parse_bundled_ui_version(bytes: &[u8]) -> Result<String, UiOtaError> {
     Ok(Version::parse(&bundled.version)?.to_string())
 }
 
-fn release_name(version: &str, hash: &str) -> String {
-    format!("{version}-{}", &hash[..HASH_PREFIX_BYTES])
+fn release_prefix(version: &str, hash: &str) -> String {
+    format!("{version}-{}-", &hash[..HASH_PREFIX_BYTES])
 }
 
 fn safe_root(paths: &UiPaths) -> Option<PathBuf> {
@@ -212,31 +216,39 @@ fn prepare_root(paths: &UiPaths) -> Result<PathBuf, UiOtaError> {
 
 fn active_release(paths: &UiPaths, bundled_version: &str) -> Option<(ActiveUi, PathBuf)> {
     let root = safe_root(paths)?;
-    if fs::metadata(&paths.active).ok()?.len() > MAX_MANIFEST_BYTES {
+    let metadata = fs::symlink_metadata(&paths.active).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
         return None;
     }
     let marker: ActiveUi = serde_json::from_slice(&fs::read(&paths.active).ok()?).ok()?;
     let version = Version::parse(&marker.version).ok()?;
-    if version.to_string() != marker.version || version < Version::parse(bundled_version).ok()? {
+    if version.to_string() != marker.version
+        || version
+            .cmp_precedence(&Version::parse(bundled_version).ok()?)
+            .is_lt()
+    {
         return None;
     }
     if decode_sha256(&marker.sha256).is_err() || marker.sha256 != marker.sha256.to_lowercase() {
         return None;
     }
-    let directory = Path::new("releases").join(release_name(&marker.version, &marker.sha256));
-    if marker.directory != directory {
+    let name = marker.directory.file_name()?;
+    let prefix = release_prefix(&marker.version, &marker.sha256);
+    let suffix = name.to_str()?.strip_prefix(&prefix)?;
+    if marker.directory != Path::new("releases").join(name)
+        || uuid::Uuid::parse_str(suffix).ok()?.simple().to_string() != suffix
+    {
         return None;
     }
     let releases = fs::canonicalize(&paths.releases).ok()?;
     if releases != root.join("releases") {
         return None;
     }
-    let release = fs::canonicalize(paths.root.join(&directory)).ok()?;
-    if release != releases.join(directory.file_name()?) {
+    let release = fs::canonicalize(paths.root.join(&marker.directory)).ok()?;
+    if release != releases.join(name) {
         return None;
     }
-    let index = fs::canonicalize(release.join("index.html")).ok()?;
-    if !index.starts_with(&release) || !index.is_file() {
+    if inventory::fingerprint(&release).ok()? != marker.inventory_sha256 {
         return None;
     }
     Some((marker, release))
@@ -343,22 +355,16 @@ pub fn activate_verified_release(
     {
         return Err(UiOtaError::InvalidPath);
     }
-    let active = ActiveUi {
-        version: version.clone(),
-        directory: Path::new("releases").join(release_name(&version, &sha256)),
-        sha256,
-    };
-    let staging = paths.staging.join(uuid::Uuid::new_v4().to_string());
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let staging = paths.staging.join(&id);
     extract_verified_zip(bytes, &manifest.sha256, &staging, ArchiveLimits::default())?;
     let mut cleanup = RemoveOnDrop(staging.clone());
-    {
-        let mut metadata = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(staging.join(".ui-release.json"))?;
-        metadata.write_all(&serde_json::to_vec(&active)?)?;
-        metadata.sync_all()?;
-    }
+    let active = ActiveUi {
+        version: version.clone(),
+        directory: Path::new("releases").join(format!("{}{id}", release_prefix(&version, &sha256))),
+        sha256,
+        inventory_sha256: inventory::fingerprint(&staging)?,
+    };
     let target = paths.root.join(&active.directory);
     if safe_root(paths).as_deref() != Some(root.as_path()) {
         return Err(UiOtaError::InvalidPath);
@@ -462,7 +468,6 @@ mod tests {
     use std::io::{Cursor, Write};
     use std::sync::mpsc;
     use std::thread;
-    use tempfile::tempdir;
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
 
@@ -481,6 +486,11 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
+    fn cache_temp() -> tempfile::TempDir {
+        fs::create_dir_all("target").unwrap();
+        tempfile::tempdir_in(Path::new("target").canonicalize().unwrap()).unwrap()
+    }
+
     fn manifest(version: &str, zip: &[u8]) -> UiManifest {
         UiManifest {
             version: Version::parse(version).unwrap(),
@@ -491,7 +501,7 @@ mod tests {
 
     #[test]
     fn activates_release_only_for_next_startup_and_keeps_old_release() {
-        let temp = tempdir().unwrap();
+        let temp = cache_temp();
         let paths = UiPaths::from_root(temp.path().join("ui"));
         let state = UiOtaState::default();
         let zip = ui_zip();
@@ -530,7 +540,7 @@ mod tests {
 
     #[test]
     fn ignores_malformed_escaping_and_missing_cache_markers() {
-        let temp = tempdir().unwrap();
+        let temp = cache_temp();
         let paths = UiPaths::from_root(temp.path().join("ui"));
         fs::create_dir_all(&paths.root).unwrap();
         fs::create_dir_all(temp.path().join("outside")).unwrap();
@@ -542,6 +552,7 @@ mod tests {
                 version: "0.4.0".into(),
                 sha256: GOOD_HASH.into(),
                 directory,
+                inventory_sha256: GOOD_HASH.into(),
             })
             .unwrap()
         };
@@ -559,7 +570,7 @@ mod tests {
 
     #[test]
     fn older_manifest_and_broken_zip_preserve_active_marker_bytes() {
-        let temp = tempdir().unwrap();
+        let temp = cache_temp();
         let paths = UiPaths::from_root(temp.path().join("ui"));
         let zip = ui_zip();
         activate_verified_release(
@@ -595,7 +606,7 @@ mod tests {
 
     #[test]
     fn invalid_in_memory_manifest_hash_fails_without_panicking_or_writing_a_marker() {
-        let temp = tempdir().unwrap();
+        let temp = cache_temp();
         let paths = UiPaths::from_root(temp.path().join("ui"));
         let zip = ui_zip();
         let mut release = manifest("0.3.2", &zip);
@@ -611,7 +622,7 @@ mod tests {
 
     #[test]
     fn repeated_active_version_does_not_replace_release_or_marker() {
-        let temp = tempdir().unwrap();
+        let temp = cache_temp();
         let paths = UiPaths::from_root(temp.path().join("ui"));
         let zip = ui_zip();
         let release = manifest("0.3.2", &zip);
@@ -620,7 +631,6 @@ mod tests {
         let UiSelection::Cached(dir) = select_ui_at_startup(&paths, "0.3.1") else {
             panic!("expected cached release")
         };
-        fs::write(dir.join("keep.txt"), b"keep existing directory").unwrap();
         let before = fs::read(&paths.active).unwrap();
         assert_eq!(
             activate_verified_release(&paths, "0.3.1", &release, b"not a ZIP", &state).unwrap(),
@@ -628,70 +638,126 @@ mod tests {
         );
         assert_eq!(fs::read(&paths.active).unwrap(), before);
         assert_eq!(
-            fs::read(dir.join("keep.txt")).unwrap(),
-            b"keep existing directory"
+            fs::read(dir.join("assets/app.js")).unwrap(),
+            b"console.log('verified')"
         );
         assert_eq!(state.pending_version().as_deref(), Some("0.3.2"));
     }
 
     #[test]
-    fn interrupted_marker_swap_does_not_replace_an_existing_release() {
-        let temp = tempdir().unwrap();
+    fn failed_marker_swap_can_retry_without_reusing_the_orphan() {
+        let temp = cache_temp();
         let paths = UiPaths::from_root(temp.path().join("ui"));
+        fs::create_dir_all(&paths.active).unwrap();
         let zip = ui_zip();
         let release = manifest("0.3.2", &zip);
-        activate_verified_release(&paths, "0.3.1", &release, &zip, &UiOtaState::default()).unwrap();
-        let UiSelection::Cached(dir) = select_ui_at_startup(&paths, "0.3.1") else {
-            panic!("expected cached release")
-        };
-        fs::remove_file(&paths.active).unwrap();
         let state = UiOtaState::default();
         assert!(matches!(
             activate_verified_release(&paths, "0.3.1", &release, &zip, &state),
-            Err(UiOtaError::DestinationExists)
+            Err(UiOtaError::Io(_))
         ));
+        let orphans: Vec<_> = fs::read_dir(&paths.releases)
+            .unwrap()
+            .map(|entry| entry.unwrap().path().canonicalize().unwrap())
+            .collect();
+        assert_eq!(orphans.len(), 1, "the swap fails after publishing the tree");
+        let orphan_js = orphans[0].join("assets/app.js");
+        fs::write(&orphan_js, b"different orphan bytes").unwrap();
         assert_eq!(select_ui_at_startup(&paths, "0.3.1"), UiSelection::Bundled);
-        assert!(dir.join("index.html").is_file());
-        assert!(!paths.active.exists());
         assert_eq!(state.pending_version(), None);
+        fs::remove_dir(&paths.active).unwrap();
+
+        assert_eq!(
+            activate_verified_release(&paths, "0.3.1", &release, &zip, &state).unwrap(),
+            UiUpdateOutcome::Updated {
+                version: "0.3.2".into()
+            }
+        );
+        let UiSelection::Cached(dir) = select_ui_at_startup(&paths, "0.3.1") else {
+            panic!("expected verified retry")
+        };
+        assert_ne!(dir, orphans[0]);
+        assert_eq!(fs::read(orphan_js).unwrap(), b"different orphan bytes");
+        assert_eq!(
+            fs::read(dir.join("assets/app.js")).unwrap(),
+            b"console.log('verified')"
+        );
+        assert_eq!(state.pending_version().as_deref(), Some("0.3.2"));
     }
 
     #[test]
-    fn refuses_existing_release_with_missing_asset_even_if_metadata_and_index_match() {
-        let temp = tempdir().unwrap();
+    fn startup_falls_back_as_a_whole_for_corrupt_inventories() {
+        let zip = ui_zip();
+        let release = manifest("0.3.2", &zip);
+        for damage in ["missing", "same-size corruption", "unexpected file"] {
+            let temp = cache_temp();
+            let paths = UiPaths::from_root(temp.path().join("ui"));
+            let state = UiOtaState::default();
+            activate_verified_release(&paths, "0.3.1", &release, &zip, &state).unwrap();
+            let UiSelection::Cached(dir) = select_ui_at_startup(&paths, "0.3.1") else {
+                panic!("expected intact cache")
+            };
+            match damage {
+                "missing" => fs::remove_file(dir.join("assets/app.js")).unwrap(),
+                "same-size corruption" => {
+                    fs::write(dir.join("assets/app.js"), b"console.log('damaged!')").unwrap()
+                }
+                _ => fs::write(dir.join("assets/extra.js"), b"not in the release").unwrap(),
+            }
+            assert!(dir.join("index.html").is_file());
+            assert_eq!(
+                select_ui_at_startup(&paths, "0.3.1"),
+                UiSelection::Bundled,
+                "{damage}"
+            );
+            if damage == "missing" {
+                assert!(matches!(
+                    activate_verified_release(&paths, "0.3.1", &release, &zip, &state).unwrap(),
+                    UiUpdateOutcome::Updated { .. }
+                ));
+                let UiSelection::Cached(repaired) = select_ui_at_startup(&paths, "0.3.1") else {
+                    panic!("fresh verified release should recover the cache");
+                };
+                assert_ne!(repaired, dir);
+                assert!(!dir.join("assets/app.js").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn cached_version_comparison_ignores_build_metadata() {
+        let temp = cache_temp();
+        let paths = UiPaths::from_root(temp.path().join("ui"));
+        let zip = ui_zip();
+        let state = UiOtaState::default();
+        activate_verified_release(&paths, "0.3.1", &manifest("0.3.2+a", &zip), &zip, &state)
+            .unwrap();
+        assert!(matches!(
+            select_ui_at_startup(&paths, "0.3.2+z"),
+            UiSelection::Cached(_)
+        ));
+        assert_eq!(
+            activate_verified_release(&paths, "0.3.1", &manifest("0.3.2+z", &zip), &zip, &state)
+                .unwrap(),
+            UiUpdateOutcome::Current
+        );
+    }
+
+    #[test]
+    fn activation_waits_for_other_process_and_rechecks_its_newer_marker() {
+        let temp = cache_temp();
         let paths = UiPaths::from_root(temp.path().join("ui"));
         let zip = ui_zip();
         activate_verified_release(
             &paths,
             "0.3.1",
-            &manifest("0.3.2", &zip),
+            &manifest("0.3.4", &zip),
             &zip,
             &UiOtaState::default(),
         )
         .unwrap();
-        let old_marker = fs::read(&paths.active).unwrap();
-        let newer = manifest("0.3.3", &zip);
-        activate_verified_release(&paths, "0.3.1", &newer, &zip, &UiOtaState::default()).unwrap();
-        let UiSelection::Cached(new_dir) = select_ui_at_startup(&paths, "0.3.1") else {
-            panic!("expected newer release")
-        };
-        fs::write(&paths.active, &old_marker).unwrap();
-        fs::remove_file(new_dir.join("assets/app.js")).unwrap();
-        let state = UiOtaState::default();
-        assert!(matches!(
-            activate_verified_release(&paths, "0.3.1", &newer, &zip, &state),
-            Err(UiOtaError::DestinationExists)
-        ));
-        assert_eq!(fs::read(&paths.active).unwrap(), old_marker);
-        assert!(!new_dir.join("assets/app.js").exists());
-        assert_eq!(state.pending_version(), None);
-    }
-
-    #[test]
-    fn activation_waits_for_other_process_and_rechecks_its_newer_marker() {
-        let temp = tempdir().unwrap();
-        let paths = UiPaths::from_root(temp.path().join("ui"));
-        fs::create_dir_all(&paths.root).unwrap();
+        let marker = fs::read(&paths.active).unwrap();
+        fs::remove_file(&paths.active).unwrap();
         let lock = OpenOptions::new()
             .create(true)
             .read(true)
@@ -699,18 +765,16 @@ mod tests {
             .open(paths.root.join(".activation.lock"))
             .unwrap();
         lock.lock().unwrap();
-        let zip = ui_zip();
-        let old_paths = paths.clone();
-        let old_zip = zip.clone();
+        let worker_paths = paths.clone();
         let (started_tx, started_rx) = mpsc::channel();
         let (result_tx, result_rx) = mpsc::channel();
         let worker = thread::spawn(move || {
             started_tx.send(()).unwrap();
             let result = activate_verified_release(
-                &old_paths,
+                &worker_paths,
                 "0.3.1",
-                &manifest("0.3.2", &old_zip),
-                &old_zip,
+                &manifest("0.3.2", &zip),
+                &zip,
                 &UiOtaState::default(),
             );
             result_tx.send(result).unwrap();
@@ -720,17 +784,6 @@ mod tests {
             result_rx.recv_timeout(Duration::from_millis(300)),
             Err(mpsc::RecvTimeoutError::Timeout)
         ));
-        let newer = manifest("0.3.4", &zip);
-        let directory = Path::new("releases").join(release_name("0.3.4", &newer.sha256));
-        let release = paths.root.join(&directory);
-        fs::create_dir_all(&release).unwrap();
-        fs::write(release.join("index.html"), b"newer").unwrap();
-        let marker = serde_json::to_vec(&ActiveUi {
-            version: "0.3.4".into(),
-            sha256: newer.sha256,
-            directory,
-        })
-        .unwrap();
         fs::write(&paths.active, &marker).unwrap();
         lock.unlock().unwrap();
         assert_eq!(
@@ -746,7 +799,7 @@ mod tests {
 
     #[test]
     fn symlinked_ui_root_cannot_select_or_write_outside_its_app_data_parent() {
-        let temp = tempdir().unwrap();
+        let temp = cache_temp();
         let actual_root = temp.path().join("trusted/ui");
         let paths = UiPaths::from_root(actual_root.clone());
         let zip = ui_zip();
@@ -855,6 +908,7 @@ mod tests {
     fn compares_semver_and_checks_digest() {
         assert!(is_newer_ui_version("0.4.0", "0.3.1").unwrap());
         assert!(!is_newer_ui_version("0.3.1-rc.1", "0.3.1").unwrap());
+        assert!(!is_newer_ui_version("0.3.1+new", "0.3.1").unwrap());
         assert!(is_newer_ui_version("next", "0.3.1").is_err());
         assert!(verify_sha256(b"ui", "wrong").is_err());
         assert_eq!(

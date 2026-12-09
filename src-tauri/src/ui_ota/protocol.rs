@@ -1,29 +1,26 @@
-use super::{UiOtaError, UiSelection};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-use tauri::{
-    http::{header, Response, StatusCode},
-    Manager, WebviewUrl,
-};
-
+use super::UiOtaError;
+#[cfg(any(not(dev), test))]
+use super::UiSelection;
+#[cfg(any(not(dev), test))]
+use std::fs;
+use std::path::{Path, PathBuf};
+#[cfg(any(not(dev), test))]
+use tauri::http::{header, Response, StatusCode};
 #[cfg(not(dev))]
-const APP_URL: &str = "microchat://localhost/index.html";
+use tauri::Manager;
+use tauri::WebviewUrl;
 
 pub fn app_webview_url() -> WebviewUrl {
-    #[cfg(dev)]
-    {
-        WebviewUrl::App("index.html".into())
-    }
-    #[cfg(not(dev))]
-    {
-        WebviewUrl::CustomProtocol(APP_URL.parse().expect("valid microchat URL"))
-    }
+    WebviewUrl::App("index.html".into())
 }
 
+#[cfg(not(dev))]
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.register_uri_scheme_protocol("microchat", |context, request| {
+    // Override the built-in handler without changing the app origin or its WebView storage.
+    builder.register_uri_scheme_protocol("tauri", |context, request| {
+        if request.uri().host() != Some("localhost") {
+            return response(StatusCode::NOT_FOUND, Vec::new(), "text/plain", None);
+        }
         let app = context.app_handle();
         let selection = app.state::<UiSelection>();
         let csp = app
@@ -121,6 +118,7 @@ pub fn resolve_cache_file(root: &Path, request_path: &str) -> Result<PathBuf, Ui
     }
 }
 
+#[cfg(any(not(dev), test))]
 fn mime_for_path(path: &str) -> &'static str {
     let extension = Path::new(path)
         .extension()
@@ -147,6 +145,7 @@ fn mime_for_path(path: &str) -> &'static str {
     }
 }
 
+#[cfg(any(not(dev), test))]
 fn response(
     status: StatusCode,
     bytes: Vec<u8>,
@@ -162,6 +161,7 @@ fn response(
     builder.body(bytes).expect("valid local asset response")
 }
 
+#[cfg(any(not(dev), test))]
 fn resolve_bundled_asset(path: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
     if exists(path) {
         Some(path.to_owned())
@@ -171,6 +171,7 @@ fn resolve_bundled_asset(path: &str, exists: impl Fn(&str) -> bool) -> Option<St
     }
 }
 
+#[cfg(any(not(dev), test))]
 fn serve_selection(
     selection: &UiSelection,
     request_path: &str,
@@ -285,12 +286,12 @@ mod tests {
     fn strips_url_query_and_fragment_before_resolving_and_decodes_safe_names() {
         let cache = cache_root();
         let root = cache.path().canonicalize().unwrap();
-        let url = reqwest::Url::parse("microchat://localhost/assets/a%20b.js?v=2#part").unwrap();
+        let url = reqwest::Url::parse("tauri://localhost/assets/a%20b.js?v=2#part").unwrap();
         assert_eq!(
             resolve_cache_file(&root, url.path()).unwrap(),
             root.join("assets/a b.js")
         );
-        let uri: tauri::http::Uri = "microchat://localhost/assets/main.js?v=2".parse().unwrap();
+        let uri: tauri::http::Uri = "tauri://localhost/assets/main.js?v=2".parse().unwrap();
         assert_eq!(
             resolve_cache_file(&root, uri.path()).unwrap(),
             root.join("assets/main.js")
@@ -323,11 +324,8 @@ mod tests {
 
     #[cfg(not(dev))]
     #[test]
-    fn bundled_windows_use_the_microchat_protocol() {
-        assert!(matches!(
-            app_webview_url(),
-            WebviewUrl::CustomProtocol(url) if url.as_str() == "microchat://localhost/index.html"
-        ));
+    fn bundled_windows_keep_the_tauri_app_origin() {
+        assert_eq!(app_webview_url(), WebviewUrl::App("index.html".into()));
     }
 
     #[test]

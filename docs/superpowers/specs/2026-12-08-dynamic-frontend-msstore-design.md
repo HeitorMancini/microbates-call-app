@@ -114,7 +114,7 @@ app_local_data_dir/
   ui/
     active.json
     releases/
-      0.3.2-<hash-prefix>/
+      0.3.2-<hash-prefix>-<unique-id>/
         index.html
         assets/...
     staging/
@@ -125,7 +125,8 @@ At process startup, `UiRuntime::load`:
 
 1. Reads and validates `active.json`.
 2. Accepts it only when its versioned release path remains inside `ui/releases/`
-   and contains `index.html`.
+   and the extracted file inventory matches the fingerprint in the marker.
+   The fingerprint covers file paths and SHA-256 digests, including `index.html`.
 3. Selects that immutable directory for this process, or selects the compiled-in
    asset resolver as fallback.
 4. Starts the manifest check asynchronously after the WebView can open.
@@ -145,39 +146,51 @@ ends an active call.
 ### Manifest and package validation
 
 The updater accepts only an HTTPS manifest response with the three required
-fields and a valid semantic version greater than the active UI version. It
+fields and a valid semantic version with higher precedence than the active UI
+version (build metadata is ignored). It
 downloads the declared HTTPS URL to the staging area, computes SHA-256 over the
 ZIP bytes, compares the digest using constant-time-capable byte equality, and
 only then opens the archive.
 
-When no active marker exists, "active UI version" means the version read from
-the bundled `ui-version.json`. A manifest version equal to or older than that
-baseline is not installed. Once a release is activated, only its marker version
-is used for update comparison.
+When no valid active marker exists, "active UI version" means the version read
+from the bundled `ui-version.json`. A manifest version equal to or older than
+that baseline is not installed. Only a verified cache's marker version is used
+for update comparison.
 
 Extraction rejects absolute paths, `..`, separators that could be interpreted
 outside the target, duplicate normalized output paths, symlinks, unsupported
 entry types, and aggregate expansion over a fixed sensible limit. It verifies
-that the extracted directory contains `index.html`, writes a release metadata
-record, closes all handles, and atomically renames the staging directory into
-`ui/releases/<version>-<hash-prefix>`. The active marker is written to a
-temporary file and atomically renamed last.
+that the extracted directory contains `index.html`, fingerprints its files,
+closes all handles, and atomically renames the staging directory into
+`ui/releases/<version>-<hash-prefix>-<unique-id>`. The active marker contains
+that directory and fingerprint, and is atomically replaced last. If activation
+is interrupted, a retry publishes to a fresh directory rather than trusting or
+overwriting the orphan. Older cached markers without a fingerprint fall back to
+the bundle and can be refreshed through the usual update check.
 
 Failures are logged and leave the currently active marker untouched. The running
 UI remains the fallback or prior cache without surfacing a false success state.
 
 ### Custom protocol
 
-Register a `microchat` URI scheme in the Tauri builder. The handler normalizes and
-allows only file paths beneath the startup-selected cache root. It resolves
-directory/index requests, sets a MIME type, and returns 404 for missing files.
-If the startup selection is bundled assets, it resolves the same path from
-Tauri's asset resolver.
+Override the built-in `tauri` URI scheme in the production Tauri builder. The
+handler normalizes and allows only file paths beneath the startup-selected
+cache root. It resolves directory/index requests, sets a MIME type, and returns
+404 for missing files. If the startup selection is bundled assets, it resolves
+the same path from Tauri's asset resolver.
 
-Production main, `call`, and `configuracoes` windows use
-`microchat://localhost/index.html`. Debug development keeps Tauri's Vite
-`devUrl`, so HMR and `pnpm tauri dev` do not use the local OTA protocol. No code
-uses a remote HTTPS page as the WebView origin.
+Main, `call`, and `configuracoes` windows use Tauri app URLs, preserving the
+original app origin and its WebView storage (`http://tauri.localhost` on
+Windows). Development uses the Vite `devUrl` without registering the override
+or running cache selection or activation. No code uses a remote HTTPS page as
+the WebView origin.
+
+### Pages publication
+
+Retain the generated manifest and immutable ZIPs in `pages/ui-ota/` on `main`.
+The Pages workflow validates the manifest and its archive and adds all retained
+ZIPs and the manifest to each deployment after the PWA build. The desktop OTA
+artifacts are not part of the native bundle or the PWA precache.
 
 ### Native compatibility
 

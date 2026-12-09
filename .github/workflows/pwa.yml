@@ -3,7 +3,12 @@ name: PWA
 on:
   push:
     branches: [main]
-    paths: ["ui/**", "Cargo.toml", ".github/workflows/pwa.yml"]
+    paths:
+      - 'ui/**'
+      - 'pages/ui-ota/**'
+      - 'scripts/stage-ui-ota.ps1'
+      - 'Cargo.toml'
+      - '.github/workflows/pwa.yml'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +39,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm vitest run
       - run: pnpm build:web
+      - name: Include retained desktop OTA releases
+        shell: pwsh
+        working-directory: .
+        run: ./scripts/stage-ui-ota.ps1 -Source 'pages/ui-ota' -Destination 'ui/dist-web'
       - uses: actions/upload-pages-artifact@v4
         with:
           path: ui/dist-web

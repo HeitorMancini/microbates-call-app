@@ -181,14 +181,21 @@ artefatos:
 ```
 
 O script compila a UI e cria `dist/ui-ota/ui-<versão>.zip` (com `index.html` na
-raiz) e `dist/ui-ota/ui-manifest.json`. Hospede **os dois arquivos na mesma origem
-HTTPS** usada em `-BaseUrl`; para a configuração atual, ficam disponíveis como
-`https://chat.microbates.com/ui-<versão>.zip` e
-`https://chat.microbates.com/ui-manifest.json`. Envie o ZIP primeiro e o manifest
-por último, para que o manifest nunca aponte para um pacote ausente. O script não
-faz upload nem publicação. Uma versão de UI é imutável: repetir o mesmo conteúdo
-reutiliza o ZIP existente, mas bytes diferentes com a mesma versão falham; nesse
-caso, aumente `ui/package.json`.
+raiz) e `dist/ui-ota/ui-manifest.json`. Ele não faz upload. Para publicar no
+GitHub Pages, copie o ZIP e o manifest gerados para `pages/ui-ota/` e inclua
+**os dois arquivos no mesmo commit** enviado à `main`. Não substitua nem remova
+os ZIPs de versões anteriores. O workflow `pwa.yml` valida o manifest e inclui os
+ZIPs retidos em todo deploy, inclusive quando só a PWA muda. As URLs públicas
+são `https://chat.microbates.com/ui-<versão>.zip` e
+`https://chat.microbates.com/ui-manifest.json`.
+
+Uma versão de UI é imutável: repetir o mesmo conteúdo reutiliza o ZIP existente,
+mas bytes diferentes com a mesma versão falham. Para publicar uma nova versão,
+aumente a versão semântica em `ui/package.json`; mudar só os metadados depois
+de `+` não aciona a atualização. No desktop, a origem local continua sendo
+`http://tauri.localhost` no Windows, preservando sessões e preferências. Se o
+cache estiver inválido no início, o app usa todo o bundle dessa instalação.
+`pnpm tauri dev` usa apenas o Vite e não ativa atualizações OTA.
 
 Uma UI nova deve ocultar recursos que o shell instalado ainda não suporta ou
 mostrar uma instrução amigável para atualizar pela Store:
@@ -229,7 +236,8 @@ tela nem tem supressão de ruído/sensibilidade. No iOS o áudio pausa com a tel
 O service worker se atualiza sozinho (sem OTA).
 
 - Build: `cd ui; pnpm build:web` (saída em `ui/dist-web`). Deploy: workflow `pwa.yml`
-  a cada push na `main` que mude `ui/`.
+  a cada push na `main` que mude `ui/` ou os artefatos em `pages/ui-ota/`, entre
+  outros gatilhos do workflow.
 - Configuração única: Settings → Pages → Source **GitHub Actions**, domínio
   `chat.microbates.com` e **Enforce HTTPS**; DNS: `CNAME chat → heitormancini.github.io`.
 
