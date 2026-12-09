@@ -4,12 +4,25 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import type { Plugin } from 'vite';
 
 const host = process.env.TAURI_DEV_HOST;
 const appVersion = /^version\s*=\s*"([^"]+)"/m.exec(readFileSync('../Cargo.toml', 'utf8'))?.[1] ?? '0.0.0';
+const uiVersion = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version;
+const uiVersionMetadata: Plugin = {
+  name: 'ui-version-metadata',
+  generateBundle() {
+    this.emitFile({
+      type: 'asset',
+      fileName: 'ui-version.json',
+      source: JSON.stringify({ version: uiVersion }),
+    });
+  },
+};
 
 export default defineConfig(({ mode }) => ({
   plugins: [
+    uiVersionMetadata,
     tailwindcss(),
     svelte(),
     svelteTesting(),

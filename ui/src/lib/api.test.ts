@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMockBackend } from './mock';
+import { createWebBackend } from './web';
 
 const invoke = vi.fn();
 const listen = vi.fn();
@@ -35,6 +37,28 @@ describe('shouldUseWeb', () => {
 });
 
 describe('backend Tauri segue o CONTRACT.md', () => {
+  it('mapeia a consulta e o reinício da interface pronta', async () => {
+    const backend = createTauriBackend();
+    await backend.getPendingUiUpdate();
+    await backend.restartForUiUpdate();
+    expect(invoke.mock.calls).toEqual([
+      ['get_pending_ui_update'],
+      ['restart_for_ui_update'],
+    ]);
+  });
+
+  it('repassa a versão do evento ui://update-ready', async () => {
+    const backend = createTauriBackend();
+    const callback = vi.fn();
+    await backend.onUiUpdateReady(callback);
+    expect(listen).toHaveBeenCalledWith('ui://update-ready', expect.any(Function));
+
+    const handler = listen.mock.calls[0][1] as (event: { payload: { version: string } }) => void;
+    handler({ payload: { version: '0.3.2' } });
+
+    expect(callback).toHaveBeenCalledWith('0.3.2');
+  });
+
   it('mapeia comandos e argumentos', async () => {
     const b = createTauriBackend();
     await b.joinRoom({ serverUrl: 'ws://h', room: 's', accessToken: 'tok' });
@@ -110,6 +134,21 @@ describe('backend Tauri segue o CONTRACT.md', () => {
       anterior.reject('resposta da chamada anterior');
       await falhaAnterior;
     }
+  });
+});
+
+describe('backend sem atualizador de interface', () => {
+  it.each([
+    ['mock', createMockBackend({ autoSpeak: false, frames: false })],
+    ['web', createWebBackend()],
+  ])('%s não relata evento pendente nem reinicia', async (_kind, backend) => {
+    const callback = vi.fn();
+    const unlisten = await backend.onUiUpdateReady(callback);
+
+    await expect(backend.getPendingUiUpdate()).resolves.toBeNull();
+    await expect(backend.restartForUiUpdate()).resolves.toBeUndefined();
+    expect(callback).not.toHaveBeenCalled();
+    expect(unlisten).toBeTypeOf('function');
   });
 });
 

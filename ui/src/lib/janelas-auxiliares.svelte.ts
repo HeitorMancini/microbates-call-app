@@ -70,11 +70,13 @@ function grupos(
         'devices', 'selectedInput', 'selectedOutput', 'micVolume', 'noiseSuppression', 'micSensitivity',
         'volumes', 'screenVolumes', 'screenViewerPaused', 'sharePreset', 'cameraActive', 'cameraBusy', 'cameras', 'selectedCamera',
         'cameraListError', 'cameraListBusy', 'busy', 'announcement', 'trocando', 'falhaTroca', 'update',
+        'pendingUiVersion',
       ]),
       comandos: {
         leave: store.leave.bind(store),
         trocarCall: store.trocarCall.bind(store),
         installUpdate: store.installUpdate.bind(store),
+        restartForUiUpdate: store.restartForUiUpdate.bind(store),
         toggleMute: store.toggleMute.bind(store),
         toggleDeafen: store.toggleDeafen.bind(store),
         loadDevices: store.loadDevices.bind(store),

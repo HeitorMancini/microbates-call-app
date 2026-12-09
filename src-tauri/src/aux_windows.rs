@@ -1,4 +1,6 @@
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
+
+use crate::ui_ota::protocol::app_webview_url;
 
 #[tauri::command]
 pub async fn auxiliar(
@@ -28,12 +30,11 @@ pub async fn auxiliar(
             })
         }
     } else if abrir {
-        let mut builder =
-            WebviewWindowBuilder::new(&app, &tipo, WebviewUrl::App("index.html".into()))
-                .title(titulo)
-                .decorations(tipo != "call")
-                .inner_size(largura, altura)
-                .min_inner_size(minima, 480.0);
+        let mut builder = WebviewWindowBuilder::new(&app, &tipo, app_webview_url())
+            .title(titulo)
+            .decorations(tipo != "call")
+            .inner_size(largura, altura)
+            .min_inner_size(minima, 480.0);
         if let (Ok(pos), Ok(size), Ok(Some(monitor))) = (
             caller.outer_position(),
             caller.outer_size(),

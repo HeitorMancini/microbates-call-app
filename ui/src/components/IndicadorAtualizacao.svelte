@@ -5,6 +5,8 @@
 
   let confirmando = $state(false);
   let instalando = $state(false);
+  let confirmandoInterface = $state(false);
+  let reiniciandoInterface = $state(false);
 
   // Reiniciar derruba a call: o primeiro clique só pede confirmação.
   async function clicar() {
@@ -17,6 +19,18 @@
     instalando = false;
     confirmando = false;
   }
+
+  async function clicarInterface() {
+    if (reiniciandoInterface) return;
+    if (!confirmandoInterface) {
+      confirmandoInterface = true;
+      return;
+    }
+    reiniciandoInterface = true;
+    await store.restartForUiUpdate();
+    reiniciandoInterface = false;
+    confirmandoInterface = false;
+  }
 </script>
 
 {#if store.update.status === 'downloading'}
@@ -27,6 +41,21 @@
   <button type="button" class="atualizar" aria-busy={instalando} onclick={clicar} onblur={() => (confirmando = false)}>
     {confirmando ? 'Isso encerra a call. Reiniciar?' : `Reiniciar para atualizar (v${store.update.version})`}
   </button>
+{:else if store.pendingUiVersion}
+  <span role="status">
+    <button
+      type="button"
+      class="atualizar"
+      aria-busy={reiniciandoInterface}
+      disabled={reiniciandoInterface}
+      onclick={clicarInterface}
+      onblur={() => (confirmandoInterface = false)}
+    >
+      {confirmandoInterface
+        ? 'Isso encerra a call. Reiniciar interface?'
+        : `Nova interface pronta (v${store.pendingUiVersion}). Reiniciar?`}
+    </button>
+  </span>
 {/if}
 
 <style>

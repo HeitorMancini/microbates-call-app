@@ -97,6 +97,146 @@ describe('RoomStore: processamento do microfone', () => {
 });
 
 describe('RoomStore', () => {
+  it('assina a interface pronta antes da consulta e aceita a versão do evento', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const ordem: string[] = [];
+    const consulta = Promise.withResolvers<string | null>();
+    let updateReady: ((version: string) => void) | undefined;
+    Object.assign(backend, {
+      onUiUpdateReady: vi.fn(async (callback: (version: string) => void) => {
+        ordem.push('evento');
+        updateReady = callback;
+        return () => {};
+      }),
+      getPendingUiUpdate: vi.fn(async () => {
+        ordem.push('consulta');
+        return consulta.promise;
+      }),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    const starting = store.start();
+    await vi.waitFor(() => expect(ordem).toEqual(['evento', 'consulta']));
+    expect(updateReady).toBeTypeOf('function');
+    updateReady?.('0.3.2');
+    consulta.resolve(null);
+    await starting;
+
+    expect(store.pendingUiVersion).toBe('0.3.2');
+    store.stop();
+  });
+
+  it('recupera pela consulta a interface pronta emitida antes da assinatura', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    Object.assign(backend, {
+      onUiUpdateReady: vi.fn(async () => () => {}),
+      getPendingUiUpdate: vi.fn().mockResolvedValue('0.3.2'),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    await store.start();
+
+    expect(store.pendingUiVersion).toBe('0.3.2');
+    store.stop();
+  });
+
+  it('limpa uma assinatura que termina depois de stop', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const assinatura = Promise.withResolvers<() => void>();
+    const assinaturaPendente = Promise.withResolvers<() => void>();
+    const unlisten = vi.fn();
+    const unlistenPendente = vi.fn();
+    Object.assign(backend, {
+      onRoomState: vi.fn(() => assinaturaPendente.promise),
+      onUiUpdateReady: vi.fn(() => assinatura.promise),
+      getPendingUiUpdate: vi.fn().mockResolvedValue(null),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    const starting = store.start();
+    await vi.waitFor(() => expect(backend.onUiUpdateReady).toHaveBeenCalledOnce());
+    store.stop();
+    assinatura.resolve(unlisten);
+
+    await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+    expect(backend.getPendingUiUpdate).not.toHaveBeenCalled();
+
+    assinaturaPendente.resolve(unlistenPendente);
+    await starting;
+    expect(unlistenPendente).toHaveBeenCalledOnce();
+  });
+
+  it('falha de assinatura invalida callbacks e limpa listeners sem esperar outra assinatura', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const falha = Promise.withResolvers<() => void>();
+    const pendenteParaSempre = new Promise<() => void>(() => {});
+    const unlisten = vi.fn();
+    let updateReady: ((version: string) => void) | undefined;
+    Object.assign(backend, {
+      onRoomState: vi.fn(() => pendenteParaSempre),
+      onParticipants: vi.fn(() => falha.promise),
+      onUiUpdateReady: vi.fn(async (callback: (version: string) => void) => {
+        updateReady = callback;
+        return unlisten;
+      }),
+      getPendingUiUpdate: vi.fn().mockResolvedValue(null),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    const starting = store.start();
+    await vi.waitFor(() => expect(updateReady).toBeTypeOf('function'));
+    updateReady?.('0.3.2');
+    expect(store.pendingUiVersion).toBe('0.3.2');
+    store.pendingUiVersion = null;
+
+    const erro = new Error('assinatura falhou');
+    let recebido: unknown;
+    const observado = starting.catch((error: unknown) => {
+      recebido = error;
+    });
+    falha.reject(erro);
+
+    await vi.waitFor(() => expect(recebido).toBe(erro));
+    expect(unlisten).toHaveBeenCalledOnce();
+    updateReady?.('0.4.0');
+    expect(store.pendingUiVersion).toBeNull();
+    expect(backend.getPendingUiUpdate).not.toHaveBeenCalled();
+    await observado;
+
+    backend.onRoomState = vi.fn(async () => () => {});
+    backend.onParticipants = vi.fn(async () => () => {});
+    await store.start();
+    store.stop();
+  });
+
+  it('consulta antiga não sobrescreve o estado depois de reiniciar o store', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const consultaAntiga = Promise.withResolvers<string | null>();
+    Object.assign(backend, {
+      onUiUpdateReady: vi.fn(async () => () => {}),
+      getPendingUiUpdate: vi.fn()
+        .mockImplementationOnce(() => consultaAntiga.promise)
+        .mockResolvedValueOnce('0.4.0'),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    const primeiroStart = store.start();
+    await vi.waitFor(() => expect(backend.getPendingUiUpdate).toHaveBeenCalledOnce());
+    store.stop();
+    await store.start();
+    expect(store.pendingUiVersion).toBe('0.4.0');
+
+    consultaAntiga.resolve('0.3.2');
+    await primeiroStart;
+    expect(store.pendingUiVersion).toBe('0.4.0');
+    store.stop();
+  });
+
   it('entra, expõe participantes e o local', async () => {
     const store = makeStore();
     expect(await store.join(roda, call1)).toBe(true);

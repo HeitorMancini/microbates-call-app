@@ -11,6 +11,7 @@ import {
   type Participant,
   type RoomState,
   type ScreenSource,
+  type UiUpdateReady,
   type UpdateState,
   type ViewerCredentials,
 } from './types';
@@ -53,6 +54,10 @@ export function createTauriBackend(): Backend {
     getUpdateState: () => invoke<UpdateState>('update_state'),
     onUpdateState: on<UpdateState>(EVENTS.update),
     installUpdate: () => invoke('install_update'),
+    getPendingUiUpdate: () => invoke<string | null>('get_pending_ui_update'),
+    onUiUpdateReady: async (cb) =>
+      listen<UiUpdateReady>(EVENTS.uiUpdate, (event) => cb(event.payload.version)),
+    restartForUiUpdate: () => invoke('restart_for_ui_update'),
     checkForUpdate: () => invoke<boolean>('check_update_now'),
     getAppVersion: () => invoke<string>('app_version'),
     ...video,

@@ -5755,18 +5755,25 @@ name = "sheeshcord-app"
 version = "0.8.5"
 dependencies = [
  "core",
+ "hex",
  "media",
+ "reqwest 0.13.5",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
  "webview2-com",
  "windows",
  "windows-core",
+ "zip",
 ]
 
 [[package]]

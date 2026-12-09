@@ -92,6 +92,7 @@ export class RoomStore {
   /** Última troca de sala falhou: mantém a call aberta mostrando o erro. */
   falhaTroca = $state(false);
   update = $state<UpdateState>({ status: 'idle' });
+  pendingUiVersion = $state<string | null>(null);
 
   local = $derived(this.participants.find((p) => p.isLocal) ?? null);
   muted = $derived(this.local?.muted ?? false);
@@ -107,6 +108,7 @@ export class RoomStore {
   #tokenTimer: ReturnType<typeof setInterval> | null = null;
   #lastSentToken: string | null = null;
   #cameraGeneration = 0;
+  #lifecycleGeneration = 0;
   #leaving = false;
   /** Provedor do access token da conta logada (`AuthStore.accessToken`), injetado para
    * manter este store testável sem depender de `AuthStore`. */
@@ -119,9 +121,30 @@ export class RoomStore {
 
   /** Assina os eventos do backend. Idempotente. */
   start(): Promise<void> {
-    this.#ready ??= (async () => {
-      this.#unlisten = await Promise.all([
-        this.backend.onRoomState((s) => {
+    if (this.#ready) return this.#ready;
+    const generation = ++this.#lifecycleGeneration;
+    const current = () => generation === this.#lifecycleGeneration;
+    const fail = (error: unknown): never => {
+      if (current()) {
+        this.#lifecycleGeneration++;
+        this.#unlisten.forEach((stop) => stop());
+        this.#unlisten = [];
+      }
+      throw error;
+    };
+    const acquire = async (subscription: Promise<Unlisten>) => {
+      try {
+        const unlisten = await subscription;
+        if (current()) this.#unlisten.push(unlisten);
+        else unlisten();
+      } catch (error) {
+        fail(error);
+      }
+    };
+    const starting = (async () => {
+      await Promise.all([
+        acquire(this.backend.onRoomState((s) => {
+          if (!current()) return;
           const was = this.status;
           this.status = s.status;
           if (s.status === 'error') this.error = s.error ?? 'A conexão com a sala falhou.';
@@ -142,26 +165,45 @@ export class RoomStore {
             this.deafened = false;
             this.participants = [];
           }
-        }),
-        this.backend.onParticipants((list) => {
+        })),
+        acquire(this.backend.onParticipants((list) => {
+          if (!current()) return;
           this.participants = list;
-        }),
-        this.backend.onUpdateState((s) => {
+        })),
+        acquire(this.backend.onUpdateState((s) => {
+          if (!current()) return;
           this.update = s;
-        }),
-        this.backend.camera?.onError((error) => {
+        })),
+        acquire(this.backend.onUiUpdateReady((version) => {
+          if (!current()) return;
+          this.pendingUiVersion = version;
+        })),
+        acquire(this.backend.camera?.onError((error) => {
+          if (!current()) return;
           this.#resetCamera();
           this.error = error;
           this.announce(error);
-        }) ?? Promise.resolve(() => {}),
+        }) ?? Promise.resolve(() => {})),
       ]);
-      this.update = await this.backend.getUpdateState().catch(() => this.update);
+      if (!current()) return;
+
+      const update = await this.backend.getUpdateState().catch(() => this.update);
+      if (!current()) return;
+      this.update = update;
+      const pendingUiVersion = await this.backend.getPendingUiUpdate().catch(() => null);
+      if (!current()) return;
+      if (pendingUiVersion !== null) this.pendingUiVersion = pendingUiVersion;
       await this.#applySavedAudio();
     })();
-    return this.#ready;
+    this.#ready = starting;
+    void starting.catch(() => {
+      if (this.#ready === starting) this.#ready = null;
+    });
+    return starting;
   }
 
   stop() {
+    this.#lifecycleGeneration++;
     this.#stopTokenSync();
     this.#resetCamera();
     this.#unlisten.forEach((u) => u());
@@ -233,6 +275,10 @@ export class RoomStore {
 
   async installUpdate() {
     await this.#run(() => this.backend.installUpdate());
+  }
+
+  async restartForUiUpdate() {
+    await this.#run(() => this.backend.restartForUiUpdate());
   }
 
   async leave() {

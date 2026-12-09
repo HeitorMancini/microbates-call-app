@@ -1,7 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissões mínimas da janela principal: eventos para room://*, comandos do app e controle da janela sem barra nativa (arrastar, minimizar, fechar, redimensionar na transição).",
+  "description": "Permissões locais das janelas main, call e configuracoes: eventos para room://*, comandos do app e controle da janela sem barra nativa (arrastar, minimizar, fechar, redimensionar na transição).",
+  "local": true,
   "windows": ["main", "call", "configuracoes"],
   "permissions": [
     "core:event:default",

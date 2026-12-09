@@ -216,6 +216,9 @@ export function createWebBackend(fetchImpl: typeof fetch = (...a) => fetch(...a)
     getUpdateState: async () => ({ status: 'idle' }),
     onUpdateState: async () => () => {},
     installUpdate: async () => {},
+    getPendingUiUpdate: async () => null,
+    onUiUpdateReady: async () => () => {},
+    restartForUiUpdate: async () => {},
     checkForUpdate: async () => false,
     getAppVersion: async () => __APP_VERSION__,
     watchCameras(listener) {

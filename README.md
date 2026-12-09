@@ -128,22 +128,90 @@ pnpm tauri build --bundles nsis
 
 ### Pacote MSIX para a Microsoft Store
 
-Com o Windows SDK instalado, compile o executável x64 e gere o pacote com os valores
-exatos de **Gerenciamento do produto → Identidade do produto** no Partner Center:
+Com o Windows SDK instalado, gere o executável x64 sem o updater standalone e o
+pacote com os valores exatos de **Gerenciamento do produto → Identidade do produto**
+no Partner Center:
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'C:\t'
-pnpm tauri build --no-bundle
-.\scripts\package-msix.ps1 -PackageName '<Identity/Name>' -Publisher '<Identity/Publisher>' `
+.\scripts\package-msix.ps1 -Build -PackageName '<Identity/Name>' -Publisher '<Identity/Publisher>' `
   -PublisherDisplayName '<Properties/PublisherDisplayName>' -DisplayName '<nome reservado>'
 ```
 
+`-Build` usa `C:\t` quando `CARGO_TARGET_DIR` não está definido, evitando o limite
+`MAX_PATH`, e executa o equivalente aceito pelo Tauri CLI atual:
+
+```powershell
+pnpm tauri build --no-bundle --features msstore -- -- --no-default-features
+```
+
+O separador duplo é necessário nessa invocação via PowerShell/pnpm para o Tauri
+encaminhar `--no-default-features` ao Cargo. Para diagnosticar apenas a compilação
+Rust, sem o build da UI e a preparação do Tauri, o comando Cargo equivalente é:
+
+```powershell
+cargo build --manifest-path src-tauri/Cargo.toml --release --bins `
+  --no-default-features --features 'msstore,tauri/custom-protocol'
+```
+
+O grafo `msstore` não inclui `tauri-plugin-updater`; tentar combinar `msstore` com
+o recurso padrão `standalone-updater` falha na compilação. Para empacotar um
+executável já compilado, omita `-Build` e mantenha o comportamento anterior,
+usando `-Executable` se ele não estiver em `C:\t\release\sheeshcord-app.exe`.
+
 O `.msix` sai em `dist/msix/`. A versão padrão vem de `tauri.conf.json`, com `.0`
 no fim; para definir outra, use `-PackageVersion`. A Microsoft Store assina o pacote
-na publicação e gerencia as atualizações dessa instalação. O pacote utiliza o
-WebView2 Runtime do Windows.
+na publicação e gerencia as atualizações binárias dessa instalação. O pacote
+utiliza o WebView2 Runtime do Windows.
 
-### Atualização automática (OTA)
+### Atualizações da UI e do binário
+
+Há duas trilhas independentes:
+
+- **UI OTA:** troca somente os arquivos web servidos pelo shell nativo. Não altera
+  Rust, IPC, permissões nem comportamento nativo.
+- **Binário:** o updater Tauri abaixo atende instalações standalone/NSIS. Em uma
+  instalação MSIX, a atualização do binário é gerenciada pela Microsoft Store e
+  o plugin updater não faz parte do executável.
+
+Para publicar uma UI OTA, aumente `version` em `ui/package.json` e gere os dois
+artefatos:
+
+```powershell
+.\scripts\package-ui-ota.ps1 -BaseUrl 'https://chat.microbates.com'
+```
+
+O script compila a UI e cria `dist/ui-ota/ui-<versão>.zip` (com `index.html` na
+raiz) e `dist/ui-ota/ui-manifest.json`. Ele não faz upload. Para publicar no
+GitHub Pages, copie o ZIP e o manifest gerados para `pages/ui-ota/` e inclua
+**os dois arquivos no mesmo commit** enviado à `main`. Não substitua nem remova
+os ZIPs de versões anteriores. O workflow `pwa.yml` valida o manifest e inclui os
+ZIPs retidos em todo deploy, inclusive quando só a PWA muda. As URLs públicas
+são `https://chat.microbates.com/ui-<versão>.zip` e
+`https://chat.microbates.com/ui-manifest.json`.
+
+Uma versão de UI é imutável: repetir o mesmo conteúdo reutiliza o ZIP existente,
+mas bytes diferentes com a mesma versão falham. Para publicar uma nova versão,
+aumente a versão semântica em `ui/package.json`; mudar só os metadados depois
+de `+` não aciona a atualização. No desktop, a origem local continua sendo
+`http://tauri.localhost` no Windows, preservando sessões e preferências. Se o
+cache estiver inválido no início, o app usa todo o bundle dessa instalação.
+`pnpm tauri dev` usa apenas o Vite e não ativa atualizações OTA.
+
+Uma UI nova deve ocultar recursos que o shell instalado ainda não suporta ou
+mostrar uma instrução amigável para atualizar pela Store:
+
+```ts
+import { isNativeFeatureSupported } from './lib/native-capabilities';
+
+if (!(await isNativeFeatureSupported('0.7.0'))) {
+  showMessage('Atualize o μChat pela Microsoft Store para usar este recurso.');
+}
+```
+
+Alterar IPC Rust, permissões/capabilities ou qualquer comportamento nativo ainda
+exige um novo MSIX e uma nova publicação na Microsoft Store.
+
+#### Updater do binário standalone
 
 O app verifica `releases/latest/download/latest.json` ao abrir e a cada 30 min, baixa a
 versão nova em segundo plano e mostra ao lado de "μChat" o botão "Reiniciar para
@@ -168,7 +236,8 @@ tela nem tem supressão de ruído/sensibilidade. No iOS o áudio pausa com a tel
 O service worker se atualiza sozinho (sem OTA).
 
 - Build: `cd ui; pnpm build:web` (saída em `ui/dist-web`). Deploy: workflow `pwa.yml`
-  a cada push na `main` que mude `ui/`.
+  a cada push na `main` que mude `ui/` ou os artefatos em `pages/ui-ota/`, entre
+  outros gatilhos do workflow.
 - Configuração única: Settings → Pages → Source **GitHub Actions**, domínio
   `chat.microbates.com` e **Enforce HTTPS**; DNS: `CNAME chat → heitormancini.github.io`.
 
