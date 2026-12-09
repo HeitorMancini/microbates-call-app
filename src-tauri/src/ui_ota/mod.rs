@@ -1,4 +1,5 @@
 mod archive;
+pub mod protocol;
 
 pub use archive::{extract_verified_zip, ArchiveLimits};
 

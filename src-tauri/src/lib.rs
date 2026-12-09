@@ -15,7 +15,7 @@ use sheeshcord_core::{AudioSource, Dependencies, ScreenSource as ScreenCapture};
 use sheeshcord_media::{
     FakeAudio, FakeScreen, HttpTokenProvider, LiveKitTransport, MediaHub, TransportOptions,
 };
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 
 use model::{
     AudioDevices, DeviceKind, Participant, RoomState, ScreenPreset, ScreenSource,
@@ -318,7 +318,7 @@ pub fn run() {
     #[cfg(feature = "standalone-updater")]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
-    builder
+    ui_ota::protocol::register(builder)
         .on_window_event(aux_windows::evento)
         .setup(|app| {
             let ui_state = UiOtaState::default();
@@ -388,9 +388,20 @@ pub fn run() {
                 tauri::async_runtime::block_on(async move { RoomService::new(deps, sink) });
             app.manage(service);
             app.manage(HttpTokenProvider::new());
-            if let Some(janela) = app.get_webview_window("main") {
-                desligar_autofill(&janela);
+            let mut main = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .expect("main window configured")
+                .clone();
+            #[cfg(not(debug_assertions))]
+            {
+                main.url = ui_ota::protocol::app_webview_url();
             }
+            let janela = WebviewWindowBuilder::from_config(app.handle(), &main)?.build()?;
+            desligar_autofill(&janela);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
