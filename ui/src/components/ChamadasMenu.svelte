@@ -187,18 +187,10 @@
   .avatares {
     display: flex;
     align-items: center;
-  }
-
-  .avatares > :global(*) + :global(*) {
-    margin-left: -6px;
-  }
-
-  .avatares :global(.avatar) {
-    box-shadow: 0 0 0 2px var(--color-casco);
+    gap: 4px;
   }
 
   .mais {
-    margin-left: 4px;
     font-size: 12px;
     color: var(--color-nevoa);
   }

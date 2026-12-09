@@ -205,18 +205,10 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
-  }
-
-  .avatares > :global(*) + :global(*) {
-    margin-left: -8px;
-  }
-
-  .avatares :global(.avatar) {
-    box-shadow: 0 0 0 2px var(--color-placa);
+    gap: 4px;
   }
 
   .mais {
-    margin-left: 6px;
     font-size: 12px;
     font-weight: 600;
     color: var(--color-nevoa);
