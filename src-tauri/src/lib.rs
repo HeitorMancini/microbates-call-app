@@ -5,6 +5,7 @@
 mod aux_windows;
 pub mod model;
 pub mod room;
+pub mod ui_ota;
 pub mod update;
 mod window_bounds;
 
