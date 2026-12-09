@@ -107,6 +107,7 @@ fn plan(bytes: &[u8], limits: ArchiveLimits) -> Result<PlannedArchive<'_>, UiOta
     if archive.len() > limits.max_entries {
         return Err(UiOtaError::ArchiveLimit);
     }
+    archive.validate_header_consistency()?;
     let mut entries = Vec::with_capacity(archive.len());
     let mut seen = HashSet::new();
     let mut parents = HashSet::new();
@@ -115,6 +116,13 @@ fn plan(bytes: &[u8], limits: ArchiveLimits) -> Result<PlannedArchive<'_>, UiOta
     let mut has_index = false;
     for index in 0..archive.len() {
         let file = archive.by_index(index)?;
+        // Unicode Path extras rewrite names before ZIP's duplicate-name check.
+        if file
+            .extra_data_fields()
+            .any(|field| matches!(field, zip::ExtraField::UnicodePath(_)))
+        {
+            return Err(UiOtaError::InvalidPath);
+        }
         let name = file.name()?;
         if file.enclosed_name().is_none() {
             return Err(UiOtaError::InvalidPath);
@@ -476,6 +484,52 @@ mod tests {
     }
 
     #[test]
+    fn refuses_deflate_expansion_over_entry_and_aggregate_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let expanded = vec![b'x'; 64 * 1024];
+        let bytes = archive(&[
+            Fixture::File("index.html", b"ok"),
+            Fixture::Deflated("assets/bomb.js", &expanded),
+        ]);
+        assert!(bytes.len() < 4096);
+        let destination = root.path().join("entry");
+        assert!(matches!(
+            extract(
+                &bytes,
+                &destination,
+                ArchiveLimits {
+                    max_entry_bytes: 4096,
+                    ..ArchiveLimits::default()
+                }
+            ),
+            Err(UiOtaError::ArchiveLimit)
+        ));
+        assert!(!destination.exists());
+
+        let bytes = archive(&[
+            Fixture::File("index.html", b"ok"),
+            Fixture::Deflated("assets/a.js", &expanded[..8192]),
+            Fixture::Deflated("assets/b.js", &expanded[..8192]),
+        ]);
+        assert!(bytes.len() < 4096);
+        let destination = root.path().join("aggregate");
+        assert!(matches!(
+            extract(
+                &bytes,
+                &destination,
+                ArchiveLimits {
+                    max_entry_bytes: 8192,
+                    max_total_bytes: 12 * 1024,
+                    ..ArchiveLimits::default()
+                }
+            ),
+            Err(UiOtaError::ArchiveLimit)
+        ));
+        assert!(!destination.exists());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
     fn refuses_duplicate_raw_names_hidden_by_the_zip_index() {
         let root = tempfile::tempdir().unwrap();
         let destination = root.path().join("accepted");
@@ -494,6 +548,69 @@ mod tests {
         assert!(matches!(
             extract(&bytes, &destination, ArchiveLimits::default()),
             Err(UiOtaError::ConflictingPath)
+        ));
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn refuses_local_filename_that_disagrees_with_safe_central_name() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("accepted");
+        let mut bytes = archive(&[
+            Fixture::File("index.html", b"ok"),
+            Fixture::File("safe.txt", b"payload"),
+        ]);
+        let offset = bytes
+            .windows(b"safe.txt".len())
+            .position(|slice| slice == b"safe.txt")
+            .unwrap();
+        bytes[offset..offset + b"safe.txt".len()].copy_from_slice(b"../x.txt");
+        assert!(matches!(
+            extract(&bytes, &destination, ArchiveLimits::default()),
+            Err(UiOtaError::Zip(_))
+        ));
+        assert!(!destination.exists());
+        assert!(!root.path().join("x.txt").exists());
+    }
+
+    #[test]
+    fn refuses_unicode_path_override_concealing_duplicate_raw_names() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("index.html", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"ok").unwrap();
+        writer
+            .start_file("cafe.txt", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"first").unwrap();
+
+        let mut options = SimpleFileOptions::default().into_full_options();
+        let mut unicode_path = vec![1, 0x40, 0x75, 0x63, 0x3a]; // CRC-32 of "cafe.txt".
+        unicode_path.extend_from_slice("café.txt".as_bytes());
+        options
+            .add_extra_field(0x7075, unicode_path, false)
+            .unwrap();
+        writer.start_file("safe.txt", options).unwrap();
+        writer.write_all(b"second").unwrap();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        let mut replaced = 0;
+        for offset in 0..=bytes.len() - b"safe.txt".len() {
+            if &bytes[offset..offset + b"safe.txt".len()] == b"safe.txt" {
+                bytes[offset..offset + b"safe.txt".len()].copy_from_slice(b"cafe.txt");
+                replaced += 1;
+            }
+        }
+        assert_eq!(replaced, 2);
+        let zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        assert!(!zip.has_duplicate_names());
+        assert!(zip.file_names().any(|name| name.unwrap() == "café.txt"));
+
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("accepted");
+        assert!(matches!(
+            extract(&bytes, &destination, ArchiveLimits::default()),
+            Err(UiOtaError::InvalidPath)
         ));
         assert!(!destination.exists());
     }
