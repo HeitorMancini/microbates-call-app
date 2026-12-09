@@ -97,6 +97,48 @@ describe('RoomStore: processamento do microfone', () => {
 });
 
 describe('RoomStore', () => {
+  it('assina a interface pronta antes da consulta e aceita a versão do evento', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    const ordem: string[] = [];
+    let updateReady: ((version: string) => void) | undefined;
+    Object.assign(backend, {
+      onUiUpdateReady: vi.fn(async (callback: (version: string) => void) => {
+        ordem.push('evento');
+        updateReady = callback;
+        return () => {};
+      }),
+      getPendingUiUpdate: vi.fn(async () => {
+        ordem.push('consulta');
+        return null;
+      }),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    await store.start();
+    expect(ordem).toEqual(['evento', 'consulta']);
+    expect(updateReady).toBeTypeOf('function');
+    updateReady?.('0.3.2');
+
+    expect(store.pendingUiVersion).toBe('0.3.2');
+    store.stop();
+  });
+
+  it('recupera pela consulta a interface pronta emitida antes da assinatura', async () => {
+    const backend = createMockBackend({ latencyMs: 0, autoSpeak: false, frames: false });
+    Object.assign(backend, {
+      onUiUpdateReady: vi.fn(async () => () => {}),
+      getPendingUiUpdate: vi.fn().mockResolvedValue('0.3.2'),
+      restartForUiUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    const store = makeStore(backend);
+
+    await store.start();
+
+    expect(store.pendingUiVersion).toBe('0.3.2');
+    store.stop();
+  });
+
   it('entra, expõe participantes e o local', async () => {
     const store = makeStore();
     expect(await store.join(roda, call1)).toBe(true);

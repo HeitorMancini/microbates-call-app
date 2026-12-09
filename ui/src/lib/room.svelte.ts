@@ -92,6 +92,7 @@ export class RoomStore {
   /** Última troca de sala falhou: mantém a call aberta mostrando o erro. */
   falhaTroca = $state(false);
   update = $state<UpdateState>({ status: 'idle' });
+  pendingUiVersion = $state<string | null>(null);
 
   local = $derived(this.participants.find((p) => p.isLocal) ?? null);
   muted = $derived(this.local?.muted ?? false);
@@ -149,6 +150,9 @@ export class RoomStore {
         this.backend.onUpdateState((s) => {
           this.update = s;
         }),
+        this.backend.onUiUpdateReady((version) => {
+          this.pendingUiVersion = version;
+        }),
         this.backend.camera?.onError((error) => {
           this.#resetCamera();
           this.error = error;
@@ -156,6 +160,8 @@ export class RoomStore {
         }) ?? Promise.resolve(() => {}),
       ]);
       this.update = await this.backend.getUpdateState().catch(() => this.update);
+      const pendingUiVersion = await this.backend.getPendingUiUpdate().catch(() => null);
+      if (pendingUiVersion !== null) this.pendingUiVersion = pendingUiVersion;
       await this.#applySavedAudio();
     })();
     return this.#ready;
@@ -233,6 +239,10 @@ export class RoomStore {
 
   async installUpdate() {
     await this.#run(() => this.backend.installUpdate());
+  }
+
+  async restartForUiUpdate() {
+    await this.#run(() => this.backend.restartForUiUpdate());
   }
 
   async leave() {

@@ -195,6 +195,7 @@ export const EVENTS = {
   state: 'room://state',
   participants: 'room://participants',
   update: 'update://state',
+  uiUpdate: 'ui://update-ready',
 } as const;
 
 export type UpdateState =
@@ -202,6 +203,10 @@ export type UpdateState =
   | { status: 'managedByStore' }
   | { status: 'downloading'; percent: number | null }
   | { status: 'ready'; version: string };
+
+export interface UiUpdateReady {
+  version: string;
+}
 
 export type Unlisten = () => void;
 
@@ -237,6 +242,10 @@ export interface Backend {
   onUpdateState(cb: (state: UpdateState) => void): Promise<Unlisten>;
   /** Instala a atualização já baixada e reinicia o app (encerra a call). */
   installUpdate(): Promise<void>;
+  getPendingUiUpdate(): Promise<string | null>;
+  onUiUpdateReady(cb: (version: string) => void): Promise<Unlisten>;
+  /** Reinicia o app para ativar a interface já baixada (encerra a call). */
+  restartForUiUpdate(): Promise<void>;
   checkForUpdate(): Promise<boolean>;
   getAppVersion(): Promise<string>;
   /** Abre o canal de vídeo (decodificado pela WebView, com aceleração de hardware). */
