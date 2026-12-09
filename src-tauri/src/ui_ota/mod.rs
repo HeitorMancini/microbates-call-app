@@ -6,6 +6,7 @@ use reqwest::Url;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -179,7 +180,37 @@ fn release_name(version: &str, hash: &str) -> String {
     format!("{version}-{}", &hash[..HASH_PREFIX_BYTES])
 }
 
+fn safe_root(paths: &UiPaths) -> Option<PathBuf> {
+    if !paths.root.is_absolute() || paths.root.file_name()? != OsStr::new("ui") {
+        return None;
+    }
+    let parent = fs::canonicalize(paths.root.parent()?).ok()?;
+    let entry = fs::symlink_metadata(&paths.root).ok()?;
+    if !entry.is_dir() || entry.file_type().is_symlink() {
+        return None;
+    }
+    let root = fs::canonicalize(&paths.root).ok()?;
+    (root == parent.join("ui")).then_some(root)
+}
+
+fn prepare_root(paths: &UiPaths) -> Result<PathBuf, UiOtaError> {
+    if !paths.root.is_absolute() || paths.root.file_name() != Some(OsStr::new("ui")) {
+        return Err(UiOtaError::InvalidPath);
+    }
+    fs::create_dir_all(paths.root.parent().ok_or(UiOtaError::InvalidPath)?)?;
+    match fs::symlink_metadata(&paths.root) {
+        Ok(entry) if entry.is_dir() && !entry.file_type().is_symlink() => {}
+        Ok(_) => return Err(UiOtaError::InvalidPath),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&paths.root)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    safe_root(paths).ok_or(UiOtaError::InvalidPath)
+}
+
 fn active_release(paths: &UiPaths, bundled_version: &str) -> Option<(ActiveUi, PathBuf)> {
+    let root = safe_root(paths)?;
     if fs::metadata(&paths.active).ok()?.len() > MAX_MANIFEST_BYTES {
         return None;
     }
@@ -195,7 +226,6 @@ fn active_release(paths: &UiPaths, bundled_version: &str) -> Option<(ActiveUi, P
     if marker.directory != directory {
         return None;
     }
-    let root = fs::canonicalize(&paths.root).ok()?;
     let releases = fs::canonicalize(&paths.releases).ok()?;
     if releases != root.join("releases") {
         return None;
@@ -279,42 +309,6 @@ fn write_active_marker(paths: &UiPaths, active: &ActiveUi) -> Result<(), UiOtaEr
     Ok(())
 }
 
-fn reusable_release(paths: &UiPaths, active: &ActiveUi) -> bool {
-    let target = paths.root.join(&active.directory);
-    let Some(name) = active.directory.file_name() else {
-        return false;
-    };
-    let Ok(releases) = fs::canonicalize(&paths.releases) else {
-        return false;
-    };
-    let Ok(release) = fs::canonicalize(&target) else {
-        return false;
-    };
-    if release != releases.join(name) {
-        return false;
-    }
-    let metadata = target.join(".ui-release.json");
-    if !fs::symlink_metadata(&metadata).is_ok_and(|entry| entry.file_type().is_file())
-        || !fs::metadata(&metadata).is_ok_and(|entry| entry.len() <= MAX_MANIFEST_BYTES)
-    {
-        return false;
-    }
-    let Ok(saved) = fs::read(&metadata) else {
-        return false;
-    };
-    let Ok(saved) = serde_json::from_slice::<ActiveUi>(&saved) else {
-        return false;
-    };
-    if saved.version != active.version
-        || saved.sha256 != active.sha256
-        || saved.directory != active.directory
-    {
-        return false;
-    }
-    fs::canonicalize(target.join("index.html"))
-        .is_ok_and(|index| index == release.join("index.html") && index.is_file())
-}
-
 pub fn activate_verified_release(
     paths: &UiPaths,
     baseline_version: &str,
@@ -322,6 +316,16 @@ pub fn activate_verified_release(
     bytes: &[u8],
     state: &UiOtaState,
 ) -> Result<UiUpdateOutcome, UiOtaError> {
+    let root = prepare_root(paths)?;
+    let activation_lock = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(paths.root.join(".activation.lock"))?;
+    activation_lock.lock()?;
+    if safe_root(paths).as_deref() != Some(root.as_path()) {
+        return Err(UiOtaError::InvalidPath);
+    }
     let current_version = active_release(paths, baseline_version)
         .map(|(active, _)| active.version)
         .unwrap_or_else(|| baseline_version.to_owned());
@@ -332,8 +336,8 @@ pub fn activate_verified_release(
     let sha256 = hex::encode(decode_sha256(&manifest.sha256)?);
     fs::create_dir_all(&paths.releases)?;
     fs::create_dir_all(&paths.staging)?;
-    let root = fs::canonicalize(&paths.root)?;
-    if fs::canonicalize(&paths.releases)? != root.join("releases")
+    if safe_root(paths).as_deref() != Some(root.as_path())
+        || fs::canonicalize(&paths.releases)? != root.join("releases")
         || fs::canonicalize(&paths.staging)? != root.join("staging")
     {
         return Err(UiOtaError::InvalidPath);
@@ -355,13 +359,16 @@ pub fn activate_verified_release(
         metadata.sync_all()?;
     }
     let target = paths.root.join(&active.directory);
+    if safe_root(paths).as_deref() != Some(root.as_path()) {
+        return Err(UiOtaError::InvalidPath);
+    }
     if fs::symlink_metadata(&target).is_ok() {
-        if !reusable_release(paths, &active) {
-            return Err(UiOtaError::DestinationExists);
-        }
-    } else {
-        fs::rename(&staging, &target)?;
-        cleanup.0 = PathBuf::new();
+        return Err(UiOtaError::DestinationExists);
+    }
+    fs::rename(&staging, &target)?;
+    cleanup.0 = PathBuf::new();
+    if safe_root(paths).as_deref() != Some(root.as_path()) {
+        return Err(UiOtaError::InvalidPath);
     }
     write_active_marker(paths, &active)?;
     state.record_activation(&version);
@@ -452,6 +459,8 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::{Cursor, Write};
+    use std::sync::mpsc;
+    use std::thread;
     use tempfile::tempdir;
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
@@ -464,6 +473,10 @@ mod tests {
             .start_file("index.html", SimpleFileOptions::default())
             .unwrap();
         writer.write_all(b"verified release").unwrap();
+        writer
+            .start_file("assets/app.js", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"console.log('verified')").unwrap();
         writer.finish().unwrap().into_inner()
     }
 
@@ -621,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_marker_swap_can_activate_an_existing_verified_release() {
+    fn interrupted_marker_swap_does_not_replace_an_existing_release() {
         let temp = tempdir().unwrap();
         let paths = UiPaths::from_root(temp.path().join("ui"));
         let zip = ui_zip();
@@ -632,17 +645,160 @@ mod tests {
         };
         fs::remove_file(&paths.active).unwrap();
         let state = UiOtaState::default();
+        assert!(matches!(
+            activate_verified_release(&paths, "0.3.1", &release, &zip, &state),
+            Err(UiOtaError::DestinationExists)
+        ));
+        assert_eq!(select_ui_at_startup(&paths, "0.3.1"), UiSelection::Bundled);
+        assert!(dir.join("index.html").is_file());
+        assert!(!paths.active.exists());
+        assert_eq!(state.pending_version(), None);
+    }
+
+    #[test]
+    fn refuses_existing_release_with_missing_asset_even_if_metadata_and_index_match() {
+        let temp = tempdir().unwrap();
+        let paths = UiPaths::from_root(temp.path().join("ui"));
+        let zip = ui_zip();
+        activate_verified_release(
+            &paths,
+            "0.3.1",
+            &manifest("0.3.2", &zip),
+            &zip,
+            &UiOtaState::default(),
+        )
+        .unwrap();
+        let old_marker = fs::read(&paths.active).unwrap();
+        let newer = manifest("0.3.3", &zip);
+        activate_verified_release(&paths, "0.3.1", &newer, &zip, &UiOtaState::default()).unwrap();
+        let UiSelection::Cached(new_dir) = select_ui_at_startup(&paths, "0.3.1") else {
+            panic!("expected newer release")
+        };
+        fs::write(&paths.active, &old_marker).unwrap();
+        fs::remove_file(new_dir.join("assets/app.js")).unwrap();
+        let state = UiOtaState::default();
+        assert!(matches!(
+            activate_verified_release(&paths, "0.3.1", &newer, &zip, &state),
+            Err(UiOtaError::DestinationExists)
+        ));
+        assert_eq!(fs::read(&paths.active).unwrap(), old_marker);
+        assert!(!new_dir.join("assets/app.js").exists());
+        assert_eq!(state.pending_version(), None);
+    }
+
+    #[test]
+    fn activation_waits_for_other_process_and_rechecks_its_newer_marker() {
+        let temp = tempdir().unwrap();
+        let paths = UiPaths::from_root(temp.path().join("ui"));
+        fs::create_dir_all(&paths.root).unwrap();
+        let lock = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(paths.root.join(".activation.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        let zip = ui_zip();
+        let old_paths = paths.clone();
+        let old_zip = zip.clone();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let result = activate_verified_release(
+                &old_paths,
+                "0.3.1",
+                &manifest("0.3.2", &old_zip),
+                &old_zip,
+                &UiOtaState::default(),
+            );
+            result_tx.send(result).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(matches!(
+            result_rx.recv_timeout(Duration::from_millis(300)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        let newer = manifest("0.3.4", &zip);
+        let directory = Path::new("releases").join(release_name("0.3.4", &newer.sha256));
+        let release = paths.root.join(&directory);
+        fs::create_dir_all(&release).unwrap();
+        fs::write(release.join("index.html"), b"newer").unwrap();
+        let marker = serde_json::to_vec(&ActiveUi {
+            version: "0.3.4".into(),
+            sha256: newer.sha256,
+            directory,
+        })
+        .unwrap();
+        fs::write(&paths.active, &marker).unwrap();
+        lock.unlock().unwrap();
         assert_eq!(
-            activate_verified_release(&paths, "0.3.1", &release, &zip, &state).unwrap(),
-            UiUpdateOutcome::Updated {
-                version: "0.3.2".into()
-            }
+            result_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap(),
+            UiUpdateOutcome::Current
         );
-        assert_eq!(
-            select_ui_at_startup(&paths, "0.3.1"),
-            UiSelection::Cached(dir)
-        );
-        assert_eq!(state.pending_version().as_deref(), Some("0.3.2"));
+        worker.join().unwrap();
+        assert_eq!(fs::read(&paths.active).unwrap(), marker);
+    }
+
+    #[test]
+    fn symlinked_ui_root_cannot_select_or_write_outside_its_app_data_parent() {
+        let temp = tempdir().unwrap();
+        let actual_root = temp.path().join("trusted/ui");
+        let paths = UiPaths::from_root(actual_root.clone());
+        let zip = ui_zip();
+        activate_verified_release(
+            &paths,
+            "0.3.1",
+            &manifest("0.3.2", &zip),
+            &zip,
+            &UiOtaState::default(),
+        )
+        .unwrap();
+        let marker_before = fs::read(&paths.active).unwrap();
+        let linked_root = temp.path().join("untrusted/ui");
+        fs::create_dir_all(linked_root.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_dir(&actual_root, &linked_root) {
+            assert_eq!(
+                error.raw_os_error(),
+                Some(1314),
+                "cannot create test symlink: {error}"
+            );
+            let quote = |path: &Path| path.display().to_string().replace('\'', "''");
+            let command = format!(
+                "New-Item -ItemType Junction -Path '{}' -Target '{}' -ErrorAction Stop | Out-Null",
+                quote(&linked_root),
+                quote(&actual_root),
+            );
+            assert!(
+                std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+                    .status()
+                    .unwrap()
+                    .success(),
+                "cannot create test junction"
+            );
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&actual_root, &linked_root).unwrap();
+        let linked = UiPaths::from_root(linked_root.clone());
+        assert_eq!(select_ui_at_startup(&linked, "0.3.1"), UiSelection::Bundled);
+        assert!(matches!(
+            activate_verified_release(
+                &linked,
+                "0.3.1",
+                &manifest("0.3.3", &zip),
+                &zip,
+                &UiOtaState::default()
+            ),
+            Err(UiOtaError::InvalidPath)
+        ));
+        assert_eq!(fs::read(&paths.active).unwrap(), marker_before);
+        #[cfg(windows)]
+        fs::remove_dir(linked_root).unwrap();
     }
 
     #[test]
