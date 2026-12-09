@@ -186,7 +186,9 @@ HTTPS** usada em `-BaseUrl`; para a configuração atual, ficam disponíveis com
 `https://chat.microbates.com/ui-<versão>.zip` e
 `https://chat.microbates.com/ui-manifest.json`. Envie o ZIP primeiro e o manifest
 por último, para que o manifest nunca aponte para um pacote ausente. O script não
-faz upload nem publicação.
+faz upload nem publicação. Uma versão de UI é imutável: repetir o mesmo conteúdo
+reutiliza o ZIP existente, mas bytes diferentes com a mesma versão falham; nesse
+caso, aumente `ui/package.json`.
 
 Uma UI nova deve ocultar recursos que o shell instalado ainda não suporta ou
 mostrar uma instrução amigável para atualizar pela Store:

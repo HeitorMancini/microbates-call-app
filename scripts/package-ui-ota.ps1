@@ -7,6 +7,113 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+function New-DeterministicZip {
+    param(
+        [Parameter(Mandatory)]
+        [string] $SourceDirectory,
+
+        [Parameter(Mandatory)]
+        [string] $Destination
+    )
+
+    Add-Type -AssemblyName System.IO.Compression
+    $zipStream = [IO.File]::Open(
+        $Destination,
+        [IO.FileMode]::CreateNew,
+        [IO.FileAccess]::Write,
+        [IO.FileShare]::None
+    )
+    try {
+        $archive = [IO.Compression.ZipArchive]::new(
+            $zipStream,
+            [IO.Compression.ZipArchiveMode]::Create,
+            $false
+        )
+        try {
+            $sourcePrefix = $SourceDirectory.TrimEnd('\') + '\'
+            $files = @(
+                Get-ChildItem -LiteralPath $SourceDirectory -Recurse -Force -File |
+                    ForEach-Object {
+                        [pscustomobject] @{
+                            SourcePath = $_.FullName
+                            ArchivePath = $_.FullName.Substring($sourcePrefix.Length).Replace('\', '/')
+                        }
+                    } |
+                    Sort-Object -Property ArchivePath -CaseSensitive
+            )
+
+            $fixedTimestamp = [DateTimeOffset]::new(
+                1980,
+                1,
+                1,
+                0,
+                0,
+                0,
+                [TimeSpan]::Zero
+            )
+            foreach ($file in $files) {
+                $entry = $archive.CreateEntry(
+                    $file.ArchivePath,
+                    [IO.Compression.CompressionLevel]::Optimal
+                )
+                $entry.LastWriteTime = $fixedTimestamp
+
+                $source = [IO.File]::Open(
+                    $file.SourcePath,
+                    [IO.FileMode]::Open,
+                    [IO.FileAccess]::Read,
+                    [IO.FileShare]::Read
+                )
+                try {
+                    $entryStream = $entry.Open()
+                    try {
+                        $source.CopyTo($entryStream)
+                    } finally {
+                        $entryStream.Dispose()
+                    }
+                } finally {
+                    $source.Dispose()
+                }
+            }
+        } finally {
+            $archive.Dispose()
+        }
+    } finally {
+        $zipStream.Dispose()
+    }
+}
+
+function Publish-ManifestAtomically {
+    param(
+        [Parameter(Mandatory)]
+        [string] $StagedPath,
+
+        [Parameter(Mandatory)]
+        [string] $FinalPath
+    )
+
+    $backupPath = "$StagedPath.backup"
+    try {
+        if (Test-Path -LiteralPath $FinalPath -PathType Leaf) {
+            [IO.File]::Replace($StagedPath, $FinalPath, $backupPath)
+            return
+        }
+
+        try {
+            [IO.File]::Move($StagedPath, $FinalPath)
+        } catch [IO.IOException] {
+            if (-not (Test-Path -LiteralPath $FinalPath -PathType Leaf)) {
+                throw
+            }
+            [IO.File]::Replace($StagedPath, $FinalPath, $backupPath)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $backupPath) {
+            Remove-Item -LiteralPath $backupPath -Force
+        }
+    }
+}
+
 [uri] $baseUri = $null
 if (
     -not [uri]::TryCreate($BaseUrl, [UriKind]::Absolute, [ref] $baseUri) -or
@@ -61,26 +168,52 @@ if (
 $outputDirectory = New-Item -ItemType Directory -Force -Path (Join-Path $repoRoot 'dist\ui-ota')
 $zipName = "ui-$version.zip"
 $zipPath = Join-Path $outputDirectory.FullName $zipName
-if (Test-Path -LiteralPath $zipPath) {
-    Remove-Item -LiteralPath $zipPath -Force
-}
-
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory(
-    $uiDist,
-    $zipPath,
-    [IO.Compression.CompressionLevel]::Optimal,
-    $false
-)
-
-$sha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$manifest = [ordered] @{
-    version = $version
-    url = "$($baseUri.AbsoluteUri.TrimEnd('/'))/$zipName"
-    sha256 = $sha256
-}
 $manifestPath = Join-Path $outputDirectory.FullName 'ui-manifest.json'
-$manifestJson = ($manifest | ConvertTo-Json) + [Environment]::NewLine
-[IO.File]::WriteAllText($manifestPath, $manifestJson, [Text.UTF8Encoding]::new($false))
+$stageId = [guid]::NewGuid().ToString('N')
+$stagedZipPath = Join-Path $outputDirectory.FullName ".$zipName.$stageId.stage"
+$stagedManifestPath = Join-Path $outputDirectory.FullName ".ui-manifest.json.$stageId.stage"
+
+try {
+    New-DeterministicZip -SourceDirectory $uiDist -Destination $stagedZipPath
+    $sha256 = (Get-FileHash -LiteralPath $stagedZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifest = [ordered] @{
+        version = $version
+        url = "$($baseUri.AbsoluteUri.TrimEnd('/'))/$zipName"
+        sha256 = $sha256
+    }
+    $manifestJson = ($manifest | ConvertTo-Json) + [Environment]::NewLine
+    [IO.File]::WriteAllText(
+        $stagedManifestPath,
+        $manifestJson,
+        [Text.UTF8Encoding]::new($false)
+    )
+
+    if (Test-Path -LiteralPath $zipPath -PathType Leaf) {
+        $existingHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($existingHash -cne $sha256) {
+            throw "UI version '$version' already exists with different ZIP bytes."
+        }
+    } else {
+        try {
+            [IO.File]::Move($stagedZipPath, $zipPath)
+        } catch [IO.IOException] {
+            if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+                throw
+            }
+            $existingHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($existingHash -cne $sha256) {
+                throw "UI version '$version' was concurrently published with different ZIP bytes."
+            }
+        }
+    }
+
+    Publish-ManifestAtomically -StagedPath $stagedManifestPath -FinalPath $manifestPath
+} finally {
+    foreach ($stagedPath in $stagedZipPath, $stagedManifestPath) {
+        if (Test-Path -LiteralPath $stagedPath) {
+            Remove-Item -LiteralPath $stagedPath -Force
+        }
+    }
+}
 
 Get-Item -LiteralPath $zipPath, $manifestPath
