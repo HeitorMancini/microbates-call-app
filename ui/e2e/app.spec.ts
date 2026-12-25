@@ -1,5 +1,14 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import type { AuthStore } from '../src/lib/auth.svelte';
+import type { PresenceStore, RodaStore } from '../src/lib/rodas.svelte';
+import type { RoomStore } from '../src/lib/room.svelte';
+
+declare global {
+  interface Window {
+    callTest: { auth: AuthStore; rodas: RodaStore; presence: PresenceStore; store: RoomStore };
+  }
+}
 
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
@@ -625,12 +634,12 @@ test.describe('home redesenhada:', () => {
     }
     const ultimo = page.getByRole('button', { name: /^Lista 6/ });
     await ultimo.click();
-    await page.getByRole('button', { name: 'Geral', exact: true }).click();
+    await page.getByRole('button', { name: 'Trocar chamada: Geral' }).click();
     await page.getByRole('menuitem', { name: /Adicionar call/ }).click();
     await page.getByLabel('Nome da nova call').fill('Extra');
     await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Voltar à home' }).click();
+    await page.getByRole('button', { name: 'Sair da call' }).click();
     await ultimo.click();
     const menu = page.getByRole('menu', { name: 'Chamadas da roda' });
     await expect(menu).toBeVisible();
@@ -654,9 +663,10 @@ test.describe('home redesenhada:', () => {
       await signIn(page);
       await page.getByRole('button', { name: 'Editar perfil' }).click();
       const nome = 'Um nome de exibição bem longo e ainda editável';
-      await page.getByLabel('Nome de exibição').fill(nome);
-      await page.getByLabel('Nome de exibição').press('Enter');
-      await expect(page.getByLabel('Nome de exibição')).toHaveValue(nome);
+      const campoNome = page.getByRole('textbox', { name: 'Nome de exibição', exact: true });
+      await campoNome.fill(nome);
+      await campoNome.press('Enter');
+      await expect(campoNome).toHaveValue(nome);
       await expect(page.getByRole('dialog', { name: 'Editar perfil' })).toBeVisible();
       await expect(page.getByLabel('Cor personalizada')).toBeInViewport();
       await expectNoA11yViolations(page);
@@ -783,6 +793,10 @@ test.describe('aparência:', () => {
 
   test('cores exatas, texto, foco e controles permanecem legíveis e resetam ao blob', async ({ page }) => {
     await signIn(page);
+    await page.getByRole('button', { name: /^Roda Demo/ }).click();
+    await page.getByRole('button', { name: 'Voltar à home' }).click();
+    const abrir = page.getByRole('button', { name: 'Abrir roda' });
+    await expect(abrir).toBeFocused();
     await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     await page.getByRole('button', { name: 'Cor do blob' }).click();
     await expect(page.getByLabel('Cor personalizada')).toBeEnabled();
@@ -794,8 +808,8 @@ test.describe('aparência:', () => {
       ['#ffffff', 'rgb(255, 255, 255)'], ['#777777', 'rgb(119, 119, 119)'], ['#808080', 'rgb(128, 128, 128)'],
     ]) {
       await personalizada(page, hex);
-      await expect(page.locator('.criar')).toHaveCSS('background-color', rgb);
-      expect(await contraste(page, '.criar', 'color')).toBeGreaterThanOrEqual(4.5);
+      await expect(abrir).toHaveCSS('background-color', rgb);
+      expect(await contraste(page, '[data-abrir-call]', 'color')).toBeGreaterThanOrEqual(4.5);
       await page.getByLabel('Cor personalizada').focus();
       expect(await contraste(page, 'input[type="color"]', 'outline-color')).toBeGreaterThanOrEqual(3);
     }
@@ -807,13 +821,13 @@ test.describe('aparência:', () => {
     expect(await contraste(page, '.medidor .barra.cortado', 'background-color')).toBeGreaterThanOrEqual(3);
     expect(await contraste(page, '.slider .tr[data-traco="false"]', 'background-color')).toBeGreaterThanOrEqual(3);
     await page.getByRole('button', { name: 'Pronto' }).click();
-    await page.getByRole('button', { name: /^Roda Demo/ }).click();
+    await abrir.click();
     await page.getByRole('button', { name: 'Compartilhar tela', exact: true }).click();
     await expect(page.locator('.opcao:has(input:checked)').first()).toBeVisible();
     expect(await contraste(page, '.opcao:has(input:checked)', 'border-top-color')).toBeGreaterThanOrEqual(3);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Voltar à home' }).click();
-    await expect(page.locator('.criar')).toHaveCSS('background-color', 'rgb(128, 128, 128)');
+    await expect(abrir).toHaveCSS('background-color', 'rgb(128, 128, 128)');
     await page.getByRole('button', { name: 'Configurações', exact: true }).click();
     await page.getByRole('button', { name: 'Cor do blob' }).click();
     await expect(page.getByLabel('Cor personalizada')).toHaveValue(automatica);
@@ -935,13 +949,11 @@ test.describe('refinos:', () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await signIn(page);
     const avatar = page.getByTestId('perfil-avatar').locator('.avatar');
-    const lateral = (await page.getByRole('region', { name: 'Seu perfil' }).boundingBox())!;
+    const perfil = page.getByRole('region', { name: 'Seu perfil' });
+    await expect(perfil).toBeVisible();
     const caixa = (await avatar.boundingBox())!;
-    expect(caixa.width).toBeGreaterThan(140);
+    expect(caixa.width).toBeGreaterThanOrEqual(48);
     expect(caixa.height).toBeCloseTo(caixa.width, 0);
-    expect(caixa.y - lateral.y).toBeCloseTo(28, 0);
-    expect(caixa.x - lateral.x).toBeCloseTo(28, 0);
-    expect(lateral.x + lateral.width - caixa.x - caixa.width).toBeCloseTo(29, 0); // Inclui a borda da sidebar.
     await expect(avatar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const corpo = avatar.locator('svg path').first();
     await expect(corpo).toBeVisible();
@@ -1029,12 +1041,12 @@ test('a transmissão abre no centro da roda e só amplia por ação explícita',
   await tela.getByRole('button', { name: 'Voltar à roda', exact: true }).click();
   await expect(tela).toHaveClass(/pequena/);
   await roda.getByRole('button', { name: 'Voltar à home' }).click();
-  await page.getByRole('button', { name: 'Voltar', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir roda' }).click();
   await expect(tela).toHaveClass(/pequena/);
   await tela.getByRole('button', { name: 'Parar de assistir' }).click();
   await expect(tela).toHaveCount(0);
   await roda.getByRole('button', { name: 'Voltar à home' }).click();
-  await page.getByRole('button', { name: 'Voltar', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir roda' }).click();
   await expect(roda).toBeVisible();
   await expect(tela).toHaveCount(0);
   await roda.getByRole('button', { name: /AO VIVO — assistir a tela de/ }).click();
@@ -1091,7 +1103,38 @@ test('ilha de controle tem convite no topo, pode ser movida e deixa o chat acess
   await expect(page.getByRole('button', { name: 'Fechar chat de texto' })).toBeVisible();
 });
 
-test('Voltar revela a call só com fade, sem redimensionar a home', async ({ page }) => {
+test('ilha de controle mantém a posição manual sobre um nome no palco', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await signIn(page);
+  await page.getByRole('button', { name: /^Roda Demo/ }).click();
+  const card = page.getByRole('group', { name: 'Controles da chamada' });
+  const alca = card.getByRole('button', { name: 'Mover controles da chamada' });
+  const nome = page.getByRole('list', { name: /Pessoas na sala/ }).locator('.nome').first();
+  await expect(nome).toBeVisible();
+  const ilha = (await card.boundingBox())!;
+  const puxador = (await alca.boundingBox())!;
+  const rotulo = (await nome.boundingBox())!;
+  const inicioX = puxador.x + puxador.width / 2;
+  const inicioY = puxador.y + puxador.height / 2;
+  const alvoX = rotulo.x + rotulo.width / 2 - ilha.width / 2;
+  const alvoY = rotulo.y + 6 - ilha.height;
+  const destinoX = alvoX + inicioX - ilha.x;
+  const destinoY = alvoY + inicioY - ilha.y;
+
+  await page.mouse.move(inicioX, inicioY);
+  await page.mouse.down();
+  await page.mouse.move(destinoX, destinoY - 32);
+  await page.mouse.move(destinoX, destinoY, { steps: 4 });
+  await page.mouse.up();
+
+  await expect.poll(async () => {
+    const posicao = (await card.boundingBox())!;
+    return Math.max(Math.abs(posicao.x - alvoX), Math.abs(posicao.y - alvoY));
+  }).toBeLessThan(2);
+});
+
+test('compacta mantém o fade ao reabrir a call', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('sheeshcord:interface', 'compacta'));
   await signIn(page);
   await page.getByRole('button', { name: /^Roda Demo/ }).click();
   await page.getByRole('button', { name: 'Voltar à home' }).click();
@@ -1128,4 +1171,331 @@ test('Voltar revela a call só com fade, sem redimensionar a home', async ({ pag
   expect(medidas?.fim.opacidade).toBeGreaterThan(medidas!.inicio.opacidade);
   expect(medidas?.depois).toEqual(medidas?.tamanho);
 });
+test.describe('superfície da call expandida', () => {
+  async function preparar(page: Page, total: number, falhar = false) {
+    await page.route('**/src/main.ts*', async (route) => {
+      const original = await route.fetch();
+      await route.fulfill({ response: original, body: `${await original.text()}\nwindow.callTest = { auth, rodas, presence, store };` });
+    });
+    await signIn(page, DEMO_EMAIL, DEMO_PASSWORD, '?mock=1&speak=0');
+    await expect(page.getByRole('button', { name: /^Roda Demo/ })).toBeVisible();
+    await page.evaluate(({ total, falhar }) => {
+      const { rodas, presence, store } = window.callTest;
+      const [roda] = rodas.rodas;
+      const participantes = Array.from({ length: total }, (_, i) => ({
+        userId: `convidado-${i}`, displayName: `Convidado ${i + 1}`, avatarKey: null,
+      }));
+      presence.byRoda = {
+        [roda.id]: [{ callId: roda.calls[0].id, participants: participantes }],
+      };
+      if (falhar) {
+        store.backend.joinRoom = async () => { throw new Error('Conexão de teste indisponível'); };
+      }
+    }, { total, falhar });
+  }
+
+  async function medir(acao: ReturnType<Page['locator']>, elementos: [string, string]) {
+    return acao.evaluate(async (botao, [origem, destino]) => {
+      const medir = (el: Element) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return [x, y, width, height].map(Math.round);
+      };
+      const moldura = () => ['.janela-home', '.home > header', '.fundo-ascii']
+        .map((s) => medir(document.querySelector(s)!));
+      const antes = moldura();
+      const partida = medir(document.querySelector(origem)!);
+      (botao as HTMLButtonElement).click();
+      for (let i = 0; i < 120; i++) {
+        await new Promise(requestAnimationFrame);
+        const superficie = document.querySelector('.superficie-call');
+        const movimento = superficie?.getAnimations()[0];
+        if (!superficie || !movimento) continue;
+        const home = document.querySelector('.home-conteudo')!;
+        const animacoes = [movimento, ...home.getAnimations()];
+        for (const animacao of animacoes) animacao.pause();
+        const duracao = Number(movimento.effect!.getComputedTiming().duration);
+        movimento.currentTime = 0;
+        const inicio = medir(superficie);
+        const cantoInicial = getComputedStyle(superficie).borderRadius;
+        movimento.currentTime = duracao / 2;
+        for (const animacao of home.getAnimations()) animacao.currentTime = duracao / 2;
+        const opacidadeHome = getComputedStyle(home).opacity;
+        const recorteHome = getComputedStyle(home).clipPath;
+        const meio = medir(superficie);
+        const durante = moldura();
+        movimento.currentTime = duracao - 0.01;
+        const fim = medir(superficie);
+        const cantoFinal = getComputedStyle(superficie).borderRadius;
+        const chegada = medir(document.querySelector(destino)!);
+        for (const animacao of animacoes) animacao.play();
+        return { duracao, inicio, partida, meio, fim, chegada, antes, durante, cantoInicial, cantoFinal, opacidadeHome, recorteHome };
+      }
+      return null;
+    }, elementos);
+  }
+
+  for (const width of [1100, 320]) {
+    test(`hover e foco cabem na home expandida a ${width} px`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 760 });
+      await preparar(page, 3);
+      const barra = page.locator('.home > header');
+      await expect(barra).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const editar = page.getByRole('button', { name: 'Editar perfil' });
+      await editar.hover();
+      await expect(editar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      expect(await editar.evaluate((el) => {
+        const fundo = getComputedStyle(el, '::before');
+        return [el.clientWidth, el.clientHeight, fundo.width, fundo.height, fundo.backgroundColor];
+      })).toEqual([44, 44, '28px', '28px', expect.not.stringMatching(/^rgba\(0, 0, 0, 0\)$/)]);
+
+      const blob = page.getByTestId('perfil-avatar');
+      const centro = (await blob.boundingBox())!;
+      await page.mouse.move(centro.x + centro.width / 2, centro.y + centro.height / 2);
+      await expect(blob.locator('.mo-root')).toHaveCSS('transform', 'none');
+      expect(await blob.evaluate((el) => el.getAnimations({ subtree: true })
+        .some((animation) => animation.effect?.getComputedTiming().iterations === Infinity))).toBe(true);
+
+      for (const botao of [editar, page.getByRole('button', { name: 'Configurações' }),
+        page.getByRole('button', { name: 'Sair da conta' }), page.getByRole('button', { name: 'Criar roda' }),
+        page.getByRole('button', { name: 'Em call agora' }), page.getByRole('button', { name: /^Entrar em Geral/ })]) {
+        await botao.focus();
+        expect(await botao.evaluate((el) => {
+          const caixa = el.getBoundingClientRect();
+          for (let pai = el.parentElement; pai; pai = pai.parentElement) {
+            const { overflowX, overflowY } = getComputedStyle(pai);
+            const limite = pai.getBoundingClientRect();
+            if (overflowX !== 'visible' && (caixa.left - 6 < limite.left || caixa.right + 6 > limite.right)) return false;
+            if (overflowY !== 'visible' && (caixa.top - 6 < limite.top || caixa.bottom + 6 > limite.bottom)) return false;
+          }
+          return true;
+        })).toBe(true);
+      }
+      await editar.hover();
+      await page.screenshot({ path: info.outputPath('home-hover.png') });
+    });
+  }
+
+  test('uma miniatura por roda percorre só calls ocupadas e mantém a seleção', async ({ page }, info) => {
+    await preparar(page, 4);
+    await page.evaluate(() => {
+      const { rodas, presence } = window.callTest;
+      const [roda] = rodas.rodas;
+      const [geral] = roda.calls;
+      rodas.rodas = [{ ...roda, calls: [
+        { ...geral, id: 'vazia', name: 'Vazia', position: 3 },
+        { ...geral, id: 'outra', name: 'Outra', position: 2 }, geral,
+      ] }];
+      const [presencaGeral] = presence.byRoda[roda.id];
+      presence.byRoda = { [roda.id]: [presencaGeral, { callId: 'outra', participants: presencaGeral.participants }] };
+    });
+    const miniatura = page.locator('.miniatura-call');
+    await expect(page.locator('[data-roda-id]')).toHaveCount(1);
+    await expect(miniatura.getByRole('button', { name: /^Entrar em Geral/ })).toBeVisible();
+    const [perfil, cartao] = await Promise.all([page.getByRole('region', { name: 'Seu perfil' }).boundingBox(), miniatura.boundingBox()]);
+    expect(perfil!.x + perfil!.width).toBeLessThan(cartao!.x);
+    await page.screenshot({ path: info.outputPath('home-1100.png') });
+    await miniatura.getByRole('button', { name: 'Call anterior' }).press('Enter');
+    await expect(miniatura.getByRole('button', { name: /^Entrar em Outra/ })).toBeVisible();
+    await page.evaluate(() => {
+      const { rodas, presence } = window.callTest;
+      const id = rodas.rodas[0].id;
+      const [geral, outra] = presence.byRoda[id];
+      presence.byRoda = { [id]: [geral, { ...outra, participants: outra.participants.slice(0, 1) }] };
+    });
+    await expect(miniatura.getByText(/Outra .* 1 pessoa$/)).toBeVisible();
+    await miniatura.getByRole('button', { name: 'Próxima call' }).click();
+    await expect(miniatura.getByRole('button', { name: /^Entrar em Geral/ })).toBeVisible();
+    await miniatura.getByRole('button', { name: 'Ver calls' }).click();
+    await expect(page.getByRole('menuitem')).toHaveCount(3);
+    await expect(page.getByRole('menuitem', { name: /Vazia/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await miniatura.getByRole('button', { name: 'Próxima call' }).click();
+    await miniatura.getByRole('button', { name: /^Entrar em Outra/ }).click();
+    await expect(page.getByRole('heading', { name: 'Outra', level: 1 })).toBeFocused();
+    await page.getByRole('button', { name: 'Voltar à home' }).click();
+    await expect(page.getByRole('button', { name: 'Abrir roda' })).toBeFocused();
+    await page.getByRole('button', { name: 'Sair da call' }).click();
+    await expect(miniatura.getByRole('button', { name: /^Entrar em Outra/ })).toBeFocused();
+    await page.evaluate(() => {
+      const { rodas, presence } = window.callTest;
+      const id = rodas.rodas[0].id;
+      presence.byRoda = { [id]: presence.byRoda[id].filter((call) => call.callId !== 'outra') };
+    });
+    await expect(miniatura.getByRole('button', { name: /^Entrar em Geral/ })).toBeVisible();
+    await expect(miniatura.getByRole('button', { name: 'Próxima call' })).toHaveCount(0);
+  });
+
+  test('recolhimento persiste ao voltar da call e o foco retorna ao botão do bloco', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await preparar(page, 3);
+    const recolher = page.getByRole('button', { name: 'Em call agora' });
+    await recolher.press('Enter');
+    await expect(recolher).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.miniatura-call')).toBeHidden();
+    await page.evaluate(() => {
+      const { rodas, presence } = window.callTest;
+      const [roda] = rodas.rodas;
+      rodas.rodas = [...rodas.rodas, { ...roda, id: 'segunda', name: 'Segunda',
+        calls: [{ ...roda.calls[0], id: 'segunda-call' }] }];
+      presence.byRoda = { ...presence.byRoda, segunda: [] };
+    });
+    await page.getByRole('button', { name: /^Segunda.*Iniciar call/ }).click();
+    await page.getByRole('button', { name: 'Voltar à home' }).click();
+    await expect(page.getByText('3 em call')).toBeVisible();
+    await expect(page.locator('.pilha > span')).toHaveCount(3);
+    await expect(page.locator('.divisoria')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Roda Demo.*Iniciar call/ }).click();
+    await page.getByRole('button', { name: 'Sair da call' }).click();
+    await expect(recolher).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.miniatura-call')).toBeHidden();
+    await expect(recolher).toBeFocused();
+    await recolher.click();
+    await expect(recolher).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  for (const total of [0, 3]) {
+    test(`molda entrada e saída com ${total} pessoas na presença`, async ({ page }) => {
+      await preparar(page, total);
+      const linha = '.rodas .cartao-wrap';
+      const miniatura = '.miniatura-call';
+      const palco = '.call-integrada';
+      const painel = '.painel-call-ativa';
+      const origem = total ? miniatura : linha;
+      const entrar = total
+        ? page.locator(miniatura).getByRole('button', { name: /^Entrar em / })
+        : page.locator(linha).getByRole('button', { name: /^Roda Demo/ });
+
+      if (total) {
+        const pessoas = page.locator(`${miniatura} .participante-previa`);
+        await expect(pessoas).toHaveCount(3);
+        const [cima, esquerda, direita] = await Promise.all([0, 1, 2].map((i) => pessoas.nth(i).boundingBox()));
+        expect(cima!.y).toBeLessThan(esquerda!.y);
+        expect(esquerda!.y).toBe(direita!.y);
+        expect(cima!.x).toBeGreaterThan(esquerda!.x);
+        expect(cima!.x).toBeLessThan(direita!.x);
+      } else {
+        await expect(page.getByRole('heading', { name: 'Em call agora' })).toHaveCount(0);
+      }
+      async function conferir(acao: typeof entrar, de: string, para: string) {
+        const m = await medir(acao, [de, para]);
+        expect(m).not.toBeNull();
+        expect(m!.duracao).toBe(280);
+        expect(m!.opacidadeHome).toBe('1');
+        expect(m!.recorteHome).toMatch(/^path\(evenodd,/);
+        expect(m!.inicio).toEqual(m!.partida);
+        expect(m!.fim).toEqual(m!.chegada);
+        expect(m!.meio).not.toEqual(m!.inicio);
+        expect(m!.meio).not.toEqual(m!.fim);
+        expect(m!.cantoInicial).not.toBe(m!.cantoFinal);
+        expect(m!.durante).toEqual(m!.antes);
+      }
+      await conferir(entrar, origem, palco);
+      const titulo = page.getByRole('heading', { name: 'Geral', level: 1 });
+      await expect(titulo).toBeFocused();
+      await conferir(page.getByRole('button', { name: 'Voltar à home' }), palco, painel);
+      const abrir = page.getByRole('button', { name: 'Abrir roda' });
+      await expect(abrir).toBeFocused();
+      await page.getByRole('button', { name: 'Mudo', exact: true }).click();
+      await conferir(abrir, painel, palco);
+      await expect(titulo).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Mudo', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await page.evaluate((total) => {
+        const { auth, presence, store } = window.callTest;
+        // O palco recebe a atualização ao vivo antes de o polling de presença atualizar a home.
+        store.participants = store.participants.filter((p) => p.isLocal || total > 0);
+        presence.byRoda = { [store.roda!.id]: [{ callId: store.call!.id, participants: total > 0 ? [] : [
+          { userId: auth.user!.id, displayName: auth.user!.displayName, avatarKey: null },
+          { userId: 'convidado-saiu', displayName: 'Convidado que saiu', avatarKey: null },
+        ] }] };
+      }, total);
+      await conferir(page.getByRole('button', { name: 'Sair da call' }), palco, origem);
+      await expect(entrar).toBeFocused();
+    });
+  }
+
+  test('320 px com movimento reduzido, teclado e excedente de avatares', async ({ page }, info) => {
+    await page.setViewportSize({ width: 320, height: 690 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await preparar(page, 8);
+    await page.evaluate(() => {
+      const { rodas, presence } = window.callTest;
+      const [roda] = rodas.rodas;
+      const extra = { ...roda.calls[0], id: 'extra', name: 'Extra', position: 2 };
+      rodas.rodas = [{ ...roda, calls: [...roda.calls, extra] }];
+      const [geral] = presence.byRoda[roda.id];
+      presence.byRoda = { [roda.id]: [geral, { callId: extra.id, participants: geral.participants.slice(0, 1) }] };
+    });
+    const miniatura = page.locator('.miniatura-call');
+    const perfil = page.getByRole('region', { name: 'Seu perfil' });
+    await expect(perfil).toBeVisible();
+    expect((await perfil.boundingBox())!.y + (await perfil.boundingBox())!.height).toBeLessThan((await miniatura.boundingBox())!.y);
+    expect((await page.locator('.home > header').boundingBox())!.height).toBeLessThanOrEqual(64);
+    await expect(miniatura.locator('.participante-previa')).toHaveCount(6);
+    await expect(miniatura.getByText('+2', { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('home-320.png') });
+    await miniatura.getByRole('button', { name: 'Próxima call' }).press('Enter');
+    await expect(miniatura.getByText(/Extra .* 1 pessoa$/)).toBeVisible();
+    expect(await miniatura.locator('.previa-call').evaluate((el) => el.getAnimations().length)).toBe(0);
+    await miniatura.getByRole('button', { name: 'Call anterior' }).press('Enter');
+    const entrar = miniatura.getByRole('button', { name: /^Entrar em / });
+    await entrar.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeFocused();
+    await expect(page.locator('.superficie-call')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Voltar à home' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Abrir roda' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Você está em call' })).toBeVisible();
+    const mudo = page.getByRole('button', { name: 'Mudo', exact: true });
+    await page.keyboard.press('Control+Shift+M');
+    await expect(mudo).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Control+Shift+D');
+    await expect(page.getByRole('button', { name: 'Ensurdecer', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    expect((await mudo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('.painel-call-ativa')).toBeInViewport();
+    await expect(page.locator('.home-conteudo')).toHaveCSS('opacity', '1');
+    await expect(page.locator('.superficie-call')).toHaveCount(0);
+    expect(await page.locator('.principal').evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+
+  test('falha de conexão mantém a home e o foco na entrada', async ({ page }) => {
+    await preparar(page, 3, true);
+    const entrar = page.locator('.miniatura-call').getByRole('button', { name: /^Entrar em / });
+    await entrar.click();
+    await expect(page.getByRole('alert')).toContainText('Conexão de teste indisponível');
+    await expect(entrar).toBeFocused();
+    await expect(page.locator('.superficie-call, .call-integrada')).toHaveCount(0);
+  });
+
+  test('redimensionar ou remover o destino conclui o movimento e restaura foco', async ({ page }) => {
+    await preparar(page, 0);
+    async function iniciarEParar(acao: ReturnType<Page['locator']>) {
+      await acao.evaluate(async (botao) => {
+        (botao as HTMLButtonElement).click();
+        for (let i = 0; i < 120; i++) {
+          await new Promise(requestAnimationFrame);
+          const movimento = document.querySelector('.superficie-call')?.getAnimations()[0];
+          if (movimento) {
+            movimento.pause();
+            return;
+          }
+        }
+        throw new Error('A superfície da chamada não animou');
+      });
+    }
+    const linha = page.getByRole('button', { name: /^Roda Demo/ });
+    await iniciarEParar(linha);
+    await page.setViewportSize({ width: 850, height: 640 });
+    await expect(page.locator('.superficie-call')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Geral', level: 1 })).toBeFocused();
+
+    await iniciarEParar(page.getByRole('button', { name: 'Sair da call' }));
+    await page.evaluate(() => {
+      window.callTest.rodas.rodas = [];
+    });
+    await expect(page.locator('.superficie-call')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Suas rodas' })).toBeFocused();
+  });
+});
+
 test.skip('configurações: supressão de ruído, sensibilidade e medidor ao vivo', async () => {});

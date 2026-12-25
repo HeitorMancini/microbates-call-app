@@ -35,8 +35,9 @@
 
   /** Com uma call ativa, o usuário pode estar vendo a home (a call segue rodando). */
   let naHome = $state(false);
+  let confirmandoEntrada = $state(false);
   const avulsa = $derived(nativa && preferencias.modo === 'compacta');
-  const mostrarCall = $derived(auth.status === 'signedIn' && store.presente && !naHome);
+  const mostrarCall = $derived(auth.status === 'signedIn' && store.presente && !naHome && !confirmandoEntrada);
   let filaCall = Promise.resolve();
 
   /** Aviso informativo mostrado na home (roda excluída, saída da roda…). */
@@ -264,9 +265,12 @@
         await store.leave();
       }
       naHome = false;
-      await store.join(roda, call, auth.serverUrl);
+      confirmandoEntrada = preferencias.modo === 'expandida';
+      const entrou = await store.join(roda, call, auth.serverUrl);
+      if (confirmandoEntrada && !entrou) naHome = true;
     } finally {
       entrando = false;
+      confirmandoEntrada = false;
     }
   }
 
@@ -320,11 +324,11 @@
             onconfiguracoes={nativa && preferencias.modo === 'compacta' ? configurar : undefined}
             onmaximizar={maximizarJanela}
             bind:aviso
-            onentrar={(roda, call) => void entrarNaCall(roda, call)}
+            onentrar={entrarNaCall}
             onvoltar={voltarCall}
           >
-            {#snippet callIntegrada()}
-              <RoomScreen {store} {auth} {rodas} {chat} {preferencias} embutida
+            {#snippet callIntegrada(onsair)}
+              <RoomScreen {store} {auth} {rodas} {chat} {preferencias} {onsair} embutida expandida={modoVisivel === 'expandida'}
                 onrodas={() => (naHome = true)} />
             {/snippet}
           </HomeScreen>
@@ -367,7 +371,7 @@
     height: 100%;
   }
 
-  .area-interface { display: grid; place-items: center; }
+  .area-interface { display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   .janela-home {
     position: relative;
     container-type: inline-size;

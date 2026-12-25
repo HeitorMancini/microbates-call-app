@@ -18,6 +18,11 @@
     | 'settings'
     | 'phone-leave'
     | 'chat'
+    | 'voz'
+    | 'controle'
+    | 'estrela'
+    | 'coracao'
+    | 'musica'
     | 'chevron-down'
     | 'user-plus'
     | 'shuffle';
@@ -90,6 +95,16 @@
     <path d="M16 2h6v6M22 2l-7 7" />
   {:else if name === 'chat'}
     <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+  {:else if name === 'voz'}
+    <path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4" />
+  {:else if name === 'controle'}
+    <path d="M7 6h10q3 0 4 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 4-6Zm0 3v5m-2-2.5h4m7-1h.1m2 2h.1" />
+  {:else if name === 'estrela'}
+    <path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z" />
+  {:else if name === 'coracao'}
+    <path d="M12 21 3 12C-2 3 9 1 12 7 15 1 26 3 21 12Z" />
+  {:else if name === 'musica'}
+    <path d="M9 18V5l12-3v13M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0m12-3a3 3 0 1 1-6 0 3 3 0 1 1 6 0" />
   {:else if name === 'chevron-down'}
     <path d="m6 9 6 6 6-6" />
   {:else if name === 'user-plus'}

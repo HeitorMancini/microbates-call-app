@@ -50,14 +50,15 @@ describe('HomeScreen', () => {
     expect(screen.getByRole('button', { name: 'Trocar fundo' })).toBeInTheDocument();
   });
 
-  it('mostra quantidade, identidade e ações reais sem controles da demonstração', async () => {
+  it('mostra a identidade e as ações na barra lateral', async () => {
     const h = montar();
-    expect(screen.getByLabelText('Quantidade de rodas')).toHaveTextContent('1');
-    expect(screen.getByText('@ana')).toBeInTheDocument();
+    const perfil = screen.getByRole('region', { name: 'Seu perfil' });
+    expect(perfil).toHaveClass('lateral');
     expect(screen.getByRole('button', { name: 'Configurações' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Criar roda' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Usar convite' })).toBeInTheDocument();
     const sair = vi.spyOn(h.auth, 'signOut').mockResolvedValue();
+    expect(screen.getByText('@ana')).toBeVisible();
     await fireEvent.click(screen.getByRole('button', { name: 'Sair da conta' }));
     expect(sair).toHaveBeenCalledOnce();
     expect(screen.queryByText(/simular amigos|dados locais|visualizar alteração/i)).toBeNull();
@@ -95,7 +96,7 @@ describe('HomeScreen', () => {
   });
   it('lista as rodas e observa a presença enquanto montada', () => {
     const { presence, parar, unmount } = montar();
-    expect(screen.getByRole('button', { name: /^Roda Teste/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Entrar em Geral/ })).toBeInTheDocument();
     expect(presence.watchAll).toHaveBeenCalled();
     unmount();
     expect(parar).toHaveBeenCalled();
@@ -116,7 +117,7 @@ describe('HomeScreen', () => {
       expect(screen.queryByText('Carregando presença…')).not.toBeInTheDocument();
       falha = false;
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(screen.getByText('Ninguém na call')).toBeInTheDocument();
+      expect(screen.getByText('Iniciar call')).toBeInTheDocument();
       expect(screen.queryByText('Presença indisponível')).not.toBeInTheDocument();
       h.unmount();
     } finally {
@@ -131,7 +132,7 @@ describe('HomeScreen', () => {
 
   it('clicar no cartão com uma call entra nela', async () => {
     const { onentrar } = montar();
-    await userEvent.setup().click(screen.getByRole('button', { name: /^Roda Teste/ }));
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Entrar em Geral/ }));
     expect(onentrar).toHaveBeenCalledWith(expect.objectContaining({ id: 'roda-1' }), expect.objectContaining({ id: 'c1' }));
   });
 
@@ -176,7 +177,9 @@ describe('HomeScreen', () => {
   });
 
   it('barra "Em call" aparece conectado e Voltar chama onvoltar', async () => {
-    const h = montar();
+    const preferencias = new PreferenciasInterface(null);
+    preferencias.setModo('compacta');
+    const h = montar({ preferencias });
     expect(screen.queryByRole('region', { name: 'Em call' })).toBeNull();
     await h.store.join(h.rodas.rodas[0], h.rodas.rodas[0].calls[0], 'wss://x');
     const barra = await screen.findByRole('region', { name: 'Em call' });
@@ -200,14 +203,17 @@ describe('HomeScreen', () => {
   });
 
   it('active_call_survives_opening_and_closing_chat_from_home', async () => {
-    const h = montar();
+    const h = montar({ rodas: [
+      criarRoda([criarCall('c1', 'Geral')]),
+      criarRoda([criarCall('c2', 'Geral')], { id: 'outra', name: 'Outra' }),
+    ] });
     await h.store.join(h.rodas.rodas[0], h.rodas.rodas[0].calls[0], 'wss://x');
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda Roda Teste' }));
-    await screen.findByRole('region', { name: 'Chat da roda Roda Teste' });
+    await user.click(screen.getByRole('button', { name: 'Abrir chat da roda Outra' }));
+    await screen.findByRole('region', { name: 'Chat da roda Outra' });
     expect(h.store.presente).toBe(true);
     await user.click(screen.getByRole('button', { name: 'Voltar para as rodas' }));
-    expect(screen.queryByRole('region', { name: 'Chat da roda Roda Teste' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Chat da roda Outra' })).toBeNull();
     expect(h.store.presente).toBe(true);
     expect(h.store.status).toBe('connected');
   });

@@ -6,8 +6,8 @@
   import Icon from './Icon.svelte';
   import ShareSettings from './ShareSettings.svelte';
 
-  let { store, acoes, chamada, chatAberto = false }: {
-    store: RoomStore; acoes?: Snippet; chamada?: Snippet; chatAberto?: boolean;
+  let { store, acoes, chamada, chatAberto = false, fixa = false, alvosMaiores = fixa }: {
+    store: RoomStore; acoes?: Snippet; chamada?: Snippet; chatAberto?: boolean; fixa?: boolean; alvosMaiores?: boolean;
   } = $props();
 
   const margemInicial = 12;
@@ -19,12 +19,16 @@
   let arrasto = $state<{ id: number; deslocamento: Posicao }>();
 
   function mover(alvo?: Posicao, livre = false) {
-    if (!area || !card) return;
+    if (fixa || !area || !card) return;
     const limites = area.getBoundingClientRect();
     const caixa = card.getBoundingClientRect();
     if (!limites.width || !limites.height) return;
+    // A posição manual pode cobrir nomes do palco, mas preserva o acesso aos outros controles.
+    const seletor = alvo
+      ? '[data-obstaculo-controles]:not([data-obstaculo-controles="automatico"])'
+      : '[data-obstaculo-controles]';
     const obstaculos = livre ? [] : Array.from(
-      area.parentElement?.querySelectorAll('[data-obstaculo-controles]') ?? [],
+      area.parentElement?.querySelectorAll(seletor) ?? [],
       (el) => el.getBoundingClientRect(),
     ).filter((r) => r.width > 0 && r.height > 0);
     posicao = posicionarCard(alvo ?? {
@@ -33,7 +37,7 @@
   }
 
   $effect(() => {
-    if (!area || !card) return;
+    if (fixa || !area || !card) return;
     const observar = new ResizeObserver(() => { if (!arrasto) mover(preferida); });
     observar.observe(area);
     observar.observe(card);
@@ -45,7 +49,7 @@
     // O chat e o vídeo podem ocupar uma área recém-liberada sem alterar o card.
     const painel = chatAberto;
     const transmissao = store.sharers.length > 0;
-    if ((painel || transmissao || preferida) && area) {
+    if (!fixa && (painel || transmissao || preferida) && area) {
       const id = requestAnimationFrame(() => { if (!arrasto) mover(preferida); });
       return () => cancelAnimationFrame(id);
     }
@@ -95,12 +99,12 @@
   }
 </script>
 
-<div class="area-controles" bind:this={area}>
-  <div class="console" class:arrastando={!!arrasto} role="group" aria-label="Controles da chamada" bind:this={card}
+<div class="area-controles" class:fixa class:alvosMaiores bind:this={area}>
+  <div data-flip="barra" class="console" class:arrastando={!!arrasto} role="group" aria-label="Controles da chamada" bind:this={card}
     style:left={posicao ? `${posicao.x}px` : `${margemInicial}px`}
     style:top={posicao ? `${posicao.y}px` : undefined}
     style:bottom={posicao ? undefined : `${margemInicial}px`}>
-    <button type="button" class="alca" aria-label="Mover controles da chamada"
+    {#if !fixa}<button type="button" class="alca" aria-label="Mover controles da chamada"
       title="Arraste ou use as setas para mover. Home restaura a posição."
       onpointerdown={comecar} onpointermove={arrastar} onpointerup={soltar}
       onpointercancel={soltar} onlostpointercapture={soltar} onkeydown={aoTeclar}>
@@ -109,25 +113,25 @@
           <circle cx="4" cy={y} r="1.5" /><circle cx="10" cy={y} r="1.5" />
         {/each}
       </svg>
-    </button>
+    </button>{/if}
     {#if chamada}
       <div class="cabecalho" role="group" aria-label="Chamada">{@render chamada()}</div>
     {/if}
     <div class="miolo">
       <div class="audio" role="group" aria-label="Áudio">
-        <button type="button" class="controle dispositivo" class:cortado={store.muted} aria-pressed={store.muted}
+        <button type="button" data-flip="mic" class="controle dispositivo" class:cortado={store.muted} aria-pressed={store.muted}
           aria-keyshortcuts="Control+Shift+M" aria-label="Mudo" title="Mudo (Ctrl+Shift+M)"
           onclick={() => store.toggleMute()}>
           <Icon name={store.muted ? 'mic-off' : 'mic'} size={22} />
         </button>
-        <button type="button" class="controle dispositivo" class:cortado={store.deafened} aria-pressed={store.deafened}
+        <button type="button" data-flip="fone" class="controle dispositivo" class:cortado={store.deafened} aria-pressed={store.deafened}
           aria-keyshortcuts="Control+Shift+D" aria-label="Ensurdecer" title="Ensurdecer (Ctrl+Shift+D)"
           onclick={() => store.toggleDeafen()}>
           <Icon name={store.deafened ? 'headphones-off' : 'headphones'} size={22} />
         </button>
       </div>
       {#if store.backend.camera}
-        <button type="button" class="controle dispositivo" class:ativo={store.cameraActive}
+        <button type="button" data-flip="camera" class="controle dispositivo" class:ativo={store.cameraActive}
           aria-label="Câmera" aria-pressed={store.cameraActive} aria-busy={store.cameraBusy}
           title={store.cameraActive ? 'Desligar câmera' : 'Ligar câmera'}
           disabled={store.cameraBusy || store.busy || store.status !== 'connected' || store.trocando || !store.call}
@@ -136,13 +140,13 @@
         </button>
       {/if}
       {#if store.backend.kind !== 'web' && store.sharing}
-        <button type="button" class="controle compartilhar ativo" aria-label="Parar de compartilhar"
+        <button type="button" data-flip="share" class="controle compartilhar ativo" aria-label="Parar de compartilhar"
           title="Parar de compartilhar" onclick={() => store.stopShare()}>
           <Icon name="screen-off" size={22} />
           <span>Parar</span>
         </button>
       {:else if store.backend.kind !== 'web'}
-        <button type="button" class="controle compartilhar" aria-haspopup="dialog" aria-label="Compartilhar tela"
+        <button type="button" data-flip="share" class="controle compartilhar" aria-haspopup="dialog" aria-label="Compartilhar tela"
           title="Compartilhar tela" onclick={() => (shareOpen = true)}>
           <Icon name="screen" size={22} />
           <span>Compartilhar tela</span>
@@ -155,7 +159,7 @@
   </div>
 </div>
 
-<Dialog bind:open={shareOpen} id="compartilhar" title="Compartilhar tela">
+<Dialog bind:open={shareOpen} id={fixa ? 'compartilhar-na-home' : 'compartilhar'} title="Compartilhar tela">
   <ShareSettings {store} onDone={() => (shareOpen = false)} />
 </Dialog>
 
@@ -176,6 +180,15 @@
     pointer-events: auto;
   }
   .console.arrastando { user-select: none; }
+  .fixa { position: static; }
+  .fixa .console {
+    position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 6px 12px; width: 100%; max-width: 100%; padding: 6px 0 0;
+    border: 0; border-top: 1px solid var(--color-trilho); border-radius: 0; background: transparent; box-shadow: none;
+  }
+  .fixa .base { border: 0; padding: 0; margin-left: auto; }
+  .fixa .miolo { padding: 0; }
+  .fixa .compartilhar { padding-inline: 10px; }
 
   .cabecalho, .base {
     display: flex;
@@ -246,4 +259,7 @@
   }
   .cabecalho :global(.convidar) { flex: none; width: 38px; }
   .console :global(button svg) { flex: none; }
+  .alvosMaiores .dispositivo { width: 44px; height: 44px; }
+  .alvosMaiores .compartilhar, .alvosMaiores .console :global(.controle-call) { min-height: 44px; }
+  .alvosMaiores .cabecalho :global(.convidar) { width: 44px; }
 </style>

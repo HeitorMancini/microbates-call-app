@@ -27,14 +27,16 @@
     chat,
     preferencias = preferenciasInterface,
     onrodas,
+    onsair,
     onmaximizar,
     maximizada = false,
     onconfiguracoes,
     embutida = false,
+    expandida = false,
   }: {
     store: RoomStore; auth: AuthStore; rodas: RodaStore; chat: ChatStore;
-    onrodas?: () => void; onmaximizar?: () => void; maximizada?: boolean; preferencias?: PreferenciasInterface;
-    onconfiguracoes?: () => void; embutida?: boolean;
+    onrodas?: () => void; onsair?: () => void; onmaximizar?: () => void; maximizada?: boolean; preferencias?: PreferenciasInterface;
+    onconfiguracoes?: () => void; embutida?: boolean; expandida?: boolean;
   } = $props();
 
   const STATUS_LABEL: Record<ConnectionStatus, string> = {
@@ -125,9 +127,11 @@
     if (!(e.ctrlKey && e.shiftKey)) return;
     const key = e.key.toLowerCase();
     if (key === 'm') {
+      if (expandida) return;
       e.preventDefault();
       void store.toggleMute();
     } else if (key === 'd') {
+      if (expandida) return;
       e.preventDefault();
       void store.toggleDeafen();
     } else if (key === 'c') {
@@ -140,7 +144,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="sala" class:embutida>
+<div class="sala" class:embutida class:expandida>
   <main class="area-palco" aria-label="Sala {store.roomName}">
     <Palco participants={store.participants} backend={store.backend} {chamadaVideo} {cameras}
       {volumeOf} {onvolume} {screenVolumeOf} {onScreenVolume} pausaTela={store.screenViewerPaused}
@@ -175,9 +179,9 @@
     {/if}
   </div>
 
-  <ControlBar {store} {chatAberto}>
+  <ControlBar {store} {chatAberto} alvosMaiores={expandida}>
     {#snippet chamada()}
-      <div class="identidade-call">
+      <div data-flip="titulo" class="identidade-call">
         <h1 class="sr-only" tabindex="-1">{store.roomName}</h1>
         <SeletorSala
           atual={store.roomName}
@@ -205,7 +209,7 @@
         <Icon name="settings" size={18} />
         <span>Configurações</span>
       </button>
-      <button type="button" class="controle-call sair" aria-label="Sair da call" title="Sair da call" onclick={() => store.leave()}>
+      <button type="button" data-flip="sair" class="controle-call sair" aria-label="Sair da call" title="Sair da call" onclick={onsair ?? (() => store.leave())}>
         <Icon name="phone-leave" size={18} />
         <span>Sair</span>
       </button>
@@ -347,6 +351,7 @@
     pointer-events: auto;
   }
   .voltar-home:hover { background: var(--color-valvula-fundo); color: var(--color-giz); }
+  .expandida .voltar-home { min-height: 44px; }
 
   .aviso {
     position: absolute;

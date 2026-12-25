@@ -118,7 +118,7 @@
   onpointerleave={soltar}
 >
   {#snippet avatarVisual()}
-    <div class="avatar" aria-hidden="true">
+    <div data-participant-id={participant.id} class="avatar" aria-hidden="true">
       <span class="brilho" bind:this={hostBrilho}></span>
       {#if camera}
         <video class="camera" class:espelhada={participant.isLocal} bind:this={cameraVideo}
@@ -151,7 +151,7 @@
   {:else}
     {@render avatarVisual()}
   {/if}
-  <span class="nome" data-obstaculo-controles>
+  <span class="nome" data-obstaculo-controles="automatico">
     {participant.name}{#if participant.isLocal}<span class="voce" aria-hidden="true">(você)</span>{/if}{#if description}<span
         class="sr-only">: {description}</span
       >{/if}

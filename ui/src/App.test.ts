@@ -114,7 +114,7 @@ describe('App', () => {
     await screen.findByRole('heading', { name: 'Suas rodas' });
     expect(sair).not.toHaveBeenCalled();
     expect(h.store.presente).toBe(true);
-    await fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Abrir roda' }));
     await screen.findByRole('heading', { level: 1, name: 'Geral' });
     expect(animarPara).not.toHaveBeenCalled();
   });

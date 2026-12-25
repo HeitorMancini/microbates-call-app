@@ -5,7 +5,11 @@
   import Icon from './Icon.svelte';
   import PerfilEditar from './PerfilEditar.svelte';
 
-  let { auth, onconfiguracoes = () => {} }: { auth: AuthStore; onconfiguracoes?: () => void } = $props();
+  let { auth, expandida = false, onconfiguracoes = () => {} }: {
+    auth: AuthStore;
+    expandida?: boolean;
+    onconfiguracoes?: () => void;
+  } = $props();
   let ultimoUsuario = $state<AuthStore['user']>(null);
   const usuario = $derived(auth.user ?? ultimoUsuario);
   $effect(() => {
@@ -21,7 +25,7 @@
   }
 
   function aoTeclar(e: KeyboardEvent) {
-    if (aberto && e.key === 'Escape') {
+    if (e.key === 'Escape' && aberto) {
       e.preventDefault();
       aberto = false;
       lapis?.focus();
@@ -30,12 +34,15 @@
 </script>
 
 {#if usuario}
-  <div class="perfil" onkeydown={aoTeclar} role="presentation">
+  {#snippet avatarPerfil()}
+    <span class="avatar-perfil" data-testid="perfil-avatar">
+      <Avatar {auth} userId={usuario!.id} nome={usuario!.username}
+        avatarKey={usuario!.hasAvatar ? `eu-${auth.avatarVersion}` : null} />
+    </span>
+  {/snippet}
+  <div class="perfil" class:expandida onkeydown={aoTeclar} role="presentation">
     <div class="identidade">
-      <div class="avatar-perfil" data-testid="perfil-avatar">
-        <Avatar {auth} userId={usuario.id} nome={usuario.username}
-          avatarKey={usuario.hasAvatar ? `eu-${auth.avatarVersion}` : null} />
-      </div>
+      {@render avatarPerfil()}
       <div class="dados">
         <div class="linha-nome">
           <strong class="nome" title={usuario.displayName}>{usuario.displayName}</strong>
@@ -66,7 +73,7 @@
 <style>
   .perfil { height: 100%; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 24px; }
   .identidade { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
-  .avatar-perfil { width: 100%; aspect-ratio: 1; flex: none; }
+  .avatar-perfil { display: block; width: 100%; aspect-ratio: 1; flex: none; }
   .avatar-perfil :global(.avatar) { display: block; width: 100%; height: 100%; }
   .dados { width: 100%; min-width: 0; }
   .linha-nome { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -74,10 +81,23 @@
   .username { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-nevoa); font-size: 13px; }
   .lapis { flex: none; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--color-nevoa); }
   .lapis:hover, .lapis[aria-expanded='true'] { background: var(--color-valvula-fundo); color: var(--color-valvula-legivel); }
+  .expandida .lapis { position: relative; isolation: isolate; background: transparent; }
+  .expandida .lapis::before { content: ''; position: absolute; inset: 8px; z-index: -1; border-radius: 7px; }
+  .expandida .lapis:hover::before, .expandida .lapis[aria-expanded='true']::before { background: var(--color-valvula-fundo); }
+  .expandida .avatar-perfil, .expandida .avatar-perfil :global(*) { pointer-events: none; }
   .acoes { display: grid; gap: 4px; margin-left: -10px; }
+  .expandida .acoes { margin-left: 0; }
   .ajustes { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--color-nevoa); font-size: 13px; text-align: left; }
   .ajustes:hover { background: var(--color-valvula-fundo); color: var(--color-valvula-legivel); }
   .sair:hover { color: var(--color-corte); }
+  @container (max-width: 800px) {
+    .perfil.expandida { flex-flow: row wrap; align-items: center; gap: 4px 12px; }
+    .expandida .identidade { flex: 1 1 220px; flex-direction: row; align-items: center; gap: 12px; }
+    .expandida .avatar-perfil { width: 48px; }
+    .expandida .acoes { display: flex; flex-wrap: wrap; gap: 2px; }
+    .expandida .ajustes { width: auto; padding-inline: 10px; }
+    .expandida .ajustes span { display: inline; }
+  }
   @container (max-width: 600px) {
     .perfil { flex-direction: row; align-items: center; gap: 8px; }
     .identidade { flex: 1; flex-direction: row; align-items: center; gap: 12px; }
